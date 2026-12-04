@@ -1,0 +1,993 @@
+qaz@ip-10-201-1-228:~$ cline history --json | jq '.'
+[
+  {
+    "sessionId": "1796288519937_sfxtt",
+    "source": "cli",
+    "pid": 2679413,
+    "startedAt": "2026-12-03T09:01:59.939Z",
+    "endedAt": "2026-12-04T08:28:31.384Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": true,
+    "provider": "sr-proxy",
+    "model": "GaussO6.1",
+    "cwd": "/home/qaz/ac/tmp",
+    "workspaceRoot": "/home/qaz/ac/tmp",
+    "teamName": "team-A-fCd",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "<user_input mode=\"act\">内容</user_input>",
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 161404,
+        "outputTokens": 3907,
+        "cacheReadTokens": 143872,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 161404,
+        "outputTokens": 3907,
+        "cacheReadTokens": 143872,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796288519937_sfxtt/1796288519937_sfxtt.messages.json",
+    "updatedAt": "2026-12-04T08:28:31.384Z"
+  },
+  {
+    "sessionId": "1796286084013_n9x8k",
+    "source": "cli",
+    "pid": 2671100,
+    "startedAt": "2026-12-03T08:21:24.013Z",
+    "endedAt": null,
+    "exitCode": null,
+    "status": "idle",
+    "interactive": true,
+    "provider": "sr-proxy",
+    "model": "GaussO6.1",
+    "cwd": "/home/qaz/ac/hardness",
+    "workspaceRoot": "/home/qaz/ac/hardness",
+    "teamName": "team-33wq9",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "<user_input mode=\"act\">xxxxx</user_input>",
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 1029882,
+        "outputTokens": 26129,
+        "cacheReadTokens": 908800,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 1029882,
+        "outputTokens": 26129,
+        "cacheReadTokens": 908800,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796286084013_n9x8k/1796286084013_n9x8k.messages.json",
+    "updatedAt": "2026-12-03T09:05:22.921Z"
+  },
+  {
+    "sessionId": "1796280958554_v77tz",
+    "source": "cli",
+    "pid": 2653854,
+    "startedAt": "2026-12-03T06:55:58.556Z",
+    "endedAt": "2026-12-03T09:01:43.123Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": true,
+    "provider": "sr-proxy",
+    "model": "GaussO6.1",
+    "cwd": "/home/qaz/ac/tmp",
+    "workspaceRoot": "/home/qaz/ac/tmp",
+    "teamName": "team-iWQLJ",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "<user_input mode=\"act\">[(none)]></user_input>",
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 12474,
+        "outputTokens": 1375,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 12474,
+        "outputTokens": 1375,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796280958554_v77tz/1796280958554_v77tz.messages.json",
+    "updatedAt": "2026-12-03T09:01:43.123Z"
+  },
+  {
+    "sessionId": "1796276315507_bumtd",
+    "source": "cli",
+    "pid": 2424750,
+    "startedAt": "2026-12-03T05:38:35.509Z",
+    "endedAt": "2026-12-03T09:01:32.419Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": true,
+    "provider": "sr-proxy",
+    "model": "GaussO6.1",
+    "cwd": "/home/qaz/ac/tmp",
+    "workspaceRoot": "/home/qaz/ac/tmp",
+    "teamName": "team-duZ-R",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "xxxxxxx",    
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxxxxxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 1007252,
+        "outputTokens": 7459,
+        "cacheReadTokens": 775680,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 1007252,
+        "outputTokens": 7459,
+        "cacheReadTokens": 775680,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796276315507_bumtd/1796276315507_bumtd.messages.json",
+    "updatedAt": "2026-12-03T09:01:32.419Z"
+  },
+  {
+    "sessionId": "1796129233258_j399u",
+    "source": "cli",
+    "pid": 1286090,
+    "startedAt": "2026-12-01T12:47:13.258Z",
+    "endedAt": "2026-12-02T16:36:29.831Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": true,
+    "provider": "sr-proxy",
+    "model": "GaussO3.7",
+    "cwd": "/home/qaz/ac/cc",
+    "workspaceRoot": "/home/qaz/ac/cc",
+    "teamName": "team-5CL3u",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "<user_input mode=\"act\">xxxxx\n\n全部code</user_input>",
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 1728321,
+        "outputTokens": 35057,
+        "cacheReadTokens": 1507584,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 1728321,
+        "outputTokens": 35057,
+        "cacheReadTokens": 1507584,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796129233258_j399u/1796129233258_j399u.messages.json",
+    "updatedAt": "2026-12-02T16:36:29.831Z"
+  },
+  {
+    "sessionId": "1796122384022_hydmt",
+    "source": "cli",
+    "pid": 2009369,
+    "startedAt": "2026-12-01T10:53:04.029Z",
+    "endedAt": "2026-12-01T10:53:05.574Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": false,
+    "provider": "sr-proxy",
+    "model": "GaussO3.6",
+    "cwd": "/tmp/cline-autonomy-autonomy-canary-4oVPQc/project",
+    "workspaceRoot": "/tmp/cline-autonomy-autonomy-canary-4oVPQc/project",
+    "teamName": "team-YSEr7",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "xxxxx",
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 12345,
+        "outputTokens": 6,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 12345,
+        "outputTokens": 6,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796122384022_hydmt/1796122384022_hydmt.messages.json",
+    "updatedAt": "2026-12-01T10:53:05.574Z"
+  },
+  {
+    "sessionId": "1796122361699_dm757",
+    "source": "cli",
+    "pid": 2008835,
+    "startedAt": "2026-12-01T10:52:41.708Z",
+    "endedAt": "2026-12-01T10:52:42.855Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": false,
+    "provider": "sr-proxy",
+    "model": "GaussO3.6",
+    "cwd": "/tmp/cline-autonomy-durable-canary-W16ask/project",
+    "workspaceRoot": "/tmp/cline-autonomy-durable-canary-W16ask/project",
+    "teamName": "team-eYwI1",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "xxxxx",
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 12343,
+        "outputTokens": 8,
+        "cacheReadTokens": 12288,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 12343,
+        "outputTokens": 8,
+        "cacheReadTokens": 12288,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796122361699_dm757/1796122361699_dm757.messages.json",
+    "updatedAt": "2026-12-01T10:52:42.855Z"
+  },
+  {
+    "sessionId": "1796122241672_vkn2d",
+    "source": "cli",
+    "pid": 2006204,
+    "startedAt": "2026-12-01T10:50:41.679Z",
+    "endedAt": "2026-12-01T10:50:42.943Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": false,
+    "provider": "sr-proxy",
+    "model": "GaussO3.6",
+    "cwd": "/tmp/cline-autonomy-durable-canary-W16ask/project",
+    "workspaceRoot": "/tmp/cline-autonomy-durable-canary-W16ask/project",
+    "teamName": "team-_k7UL",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "xxxxx",
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 12343,
+        "outputTokens": 8,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 12343,
+        "outputTokens": 8,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796122241672_vkn2d/1796122241672_vkn2d.messages.json",
+    "updatedAt": "2026-12-01T10:50:42.943Z"
+  },
+  {
+    "sessionId": "1796122060231_00435",
+    "source": "cli",
+    "pid": 2004395,
+    "startedAt": "2026-12-01T10:47:40.239Z",
+    "endedAt": "2026-12-01T10:47:42.359Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": false,
+    "provider": "sr-proxy",
+    "model": "GaussO3.6",
+    "cwd": "/tmp/cline-autonomy-dynamic-loop-canary-Z6fMc9/project",
+    "workspaceRoot": "/tmp/cline-autonomy-dynamic-loop-canary-Z6fMc9/project",
+    "teamName": "team-MRzIH",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "xxx",
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 12543,
+        "outputTokens": 58,
+        "cacheReadTokens": 12288,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 12543,
+        "outputTokens": 58,
+        "cacheReadTokens": 12288,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796122060231_00435/1796122060231_00435.messages.json",
+    "updatedAt": "2026-12-01T10:47:42.359Z"
+  },
+  {
+    "sessionId": "1796121995767_ddpm8",
+    "source": "cli",
+    "pid": 2003967,
+    "startedAt": "2026-12-01T10:46:35.774Z",
+    "endedAt": "2026-12-01T10:46:37.891Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": false,
+    "provider": "sr-proxy",
+    "model": "GaussO3.6",
+    "cwd": "/tmp/cline-autonomy-dynamic-loop-canary-Z6fMc9/project",
+    "workspaceRoot": "/tmp/cline-autonomy-dynamic-loop-canary-Z6fMc9/project",
+    "teamName": "team-l-Lyi",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "xxxxxxx",
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxxxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 12543,
+        "outputTokens": 61,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 12543,
+        "outputTokens": 61,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796121995767_ddpm8/1796121995767_ddpm8.messages.json",
+    "updatedAt": "2026-12-01T10:46:37.891Z"
+  },
+  {
+    "sessionId": "1796121913490_3pfku",
+    "source": "cli",
+    "pid": 2002958,
+    "startedAt": "2026-12-01T10:45:13.497Z",
+    "endedAt": "2026-12-01T10:45:16.088Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": false,
+    "provider": "sr-proxy",
+    "model": "GaussO3.6",
+    "cwd": "/tmp/cline-autonomy-dynamic-loop-canary-EkixTU/project",
+    "workspaceRoot": "/tmp/cline-autonomy-dynamic-loop-canary-EkixTU/project",
+    "teamName": "team-nXcx4",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "xxxxxxx",    
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 12556,
+        "outputTokens": 122,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 12556,
+        "outputTokens": 122,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796121913490_3pfku/1796121913490_3pfku.messages.json",
+    "updatedAt": "2026-12-01T10:45:16.088Z"
+  },
+  {
+    "sessionId": "1796121848181_m20v6",
+    "source": "cli",
+    "pid": 2002731,
+    "startedAt": "2026-12-01T10:44:08.189Z",
+    "endedAt": "2026-12-01T10:44:11.473Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": false,
+    "provider": "sr-proxy",
+    "model": "GaussO3.6",
+    "cwd": "/tmp/cline-autonomy-dynamic-loop-canary-EkixTU/project",
+    "workspaceRoot": "/tmp/cline-autonomy-dynamic-loop-canary-EkixTU/project",
+    "teamName": "team-_Vcib",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "xxxxxxx",    
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 12556,
+        "outputTokens": 113,
+        "cacheReadTokens": 12288,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 12556,
+        "outputTokens": 113,
+        "cacheReadTokens": 12288,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796121848181_m20v6/1796121848181_m20v6.messages.json",
+    "updatedAt": "2026-12-01T10:44:11.473Z"
+  },
+  {
+    "sessionId": "1796121781648_ezle4",
+    "source": "cli",
+    "pid": 2002508,
+    "startedAt": "2026-12-01T10:43:01.658Z",
+    "endedAt": "2026-12-01T10:43:05.625Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": false,
+    "provider": "sr-proxy",
+    "model": "GaussO3.6",
+    "cwd": "/tmp/cline-autonomy-dynamic-loop-canary-EkixTU/project",
+    "workspaceRoot": "/tmp/cline-autonomy-dynamic-loop-canary-EkixTU/project",
+    "teamName": "team-e5_BF",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "xxxxxxx",    
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxxxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 12556,
+        "outputTokens": 119,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 12556,
+        "outputTokens": 119,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796121781648_ezle4/1796121781648_ezle4.messages.json",
+    "updatedAt": "2026-12-01T10:43:05.625Z"
+  },
+  {
+    "sessionId": "1796121659654_6pgrn",
+    "source": "cli",
+    "pid": 2001086,
+    "startedAt": "2026-12-01T10:40:59.661Z",
+    "endedAt": "2026-12-01T10:41:02.137Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": false,
+    "provider": "sr-proxy",
+    "model": "GaussO3.6",
+    "cwd": "/tmp/cline-autonomy-dynamic-loop-canary-2HgrIp/project",
+    "workspaceRoot": "/tmp/cline-autonomy-dynamic-loop-canary-2HgrIp/project",
+    "teamName": "team-uJ_mY",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "xxxxxxx",    
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxxxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 12519,
+        "outputTokens": 55,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 12519,
+        "outputTokens": 55,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796121659654_6pgrn/1796121659654_6pgrn.messages.json",
+    "updatedAt": "2026-12-01T10:41:02.137Z"
+  },
+  {
+    "sessionId": "1796121547191_5qzvz",
+    "source": "cli",
+    "pid": 2000080,
+    "startedAt": "2026-12-01T10:39:07.198Z",
+    "endedAt": "2026-12-01T10:39:08.748Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": false,
+    "provider": "sr-proxy",
+    "model": "GaussO3.6",
+    "cwd": "/tmp/cline-autonomy-dynamic-loop-canary-MQC6eW/project",
+    "workspaceRoot": "/tmp/cline-autonomy-dynamic-loop-canary-MQC6eW/project",
+    "teamName": "team-19euk",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "xxxxxxx",    
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 12543,
+        "outputTokens": 45,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 12543,
+        "outputTokens": 45,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796121547191_5qzvz/1796121547191_5qzvz.messages.json",
+    "updatedAt": "2026-12-01T10:39:08.748Z"
+  },
+  {
+    "sessionId": "1796121482907_6type",
+    "source": "cli",
+    "pid": 1999623,
+    "startedAt": "2026-12-01T10:38:02.918Z",
+    "endedAt": "2026-12-01T10:38:04.842Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": false,
+    "provider": "sr-proxy",
+    "model": "GaussO3.6",
+    "cwd": "/tmp/cline-autonomy-dynamic-loop-canary-MQC6eW/project",
+    "workspaceRoot": "/tmp/cline-autonomy-dynamic-loop-canary-MQC6eW/project",
+    "teamName": "team-7ympY",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "xxxxxxx",    
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 12543,
+        "outputTokens": 96,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 12543,
+        "outputTokens": 96,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796121482907_6type/1796121482907_6type.messages.json",
+    "updatedAt": "2026-12-01T10:38:04.842Z"
+  },
+  {
+    "sessionId": "1796121402929_gtyh0",
+    "source": "cli",
+    "pid": 1998551,
+    "startedAt": "2026-12-01T10:36:42.936Z",
+    "endedAt": "2026-12-01T10:36:46.579Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": false,
+    "provider": "sr-proxy",
+    "model": "GaussO3.6",
+    "cwd": "/tmp/cline-autonomy-dynamic-loop-canary-KBOVuZ/project",
+    "workspaceRoot": "/tmp/cline-autonomy-dynamic-loop-canary-KBOVuZ/project",
+    "teamName": "team-G2sL-",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "xxxxxxx",    
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxxxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 12518,
+        "outputTokens": 59,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 12518,
+        "outputTokens": 59,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796121402929_gtyh0/1796121402929_gtyh0.messages.json",
+    "updatedAt": "2026-12-01T10:36:46.579Z"
+  },
+  {
+    "sessionId": "1796121335169_alj9k",
+    "source": "cli",
+    "pid": 1998243,
+    "startedAt": "2026-12-01T10:35:35.176Z",
+    "endedAt": "2026-12-01T10:35:38.827Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": false,
+    "provider": "sr-proxy",
+    "model": "GaussO3.6",
+    "cwd": "/tmp/cline-autonomy-dynamic-loop-canary-jYmSv0/project",
+    "workspaceRoot": "/tmp/cline-autonomy-dynamic-loop-canary-jYmSv0/project",
+    "teamName": "team-M3fly",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "xxxxxxx",    
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 12544,
+        "outputTokens": 78,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 12544,
+        "outputTokens": 78,
+        "cacheReadTokens": 10176,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796121335169_alj9k/1796121335169_alj9k.messages.json",
+    "updatedAt": "2026-12-01T10:35:38.827Z"
+  },
+  {
+    "sessionId": "1796121271449_lbma7",
+    "source": "cli",
+    "pid": 1998018,
+    "startedAt": "2026-12-01T10:34:31.456Z",
+    "endedAt": "2026-12-01T10:34:33.144Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": false,
+    "provider": "sr-proxy",
+    "model": "GaussO3.6",
+    "cwd": "/tmp/cline-autonomy-dynamic-loop-canary-jYmSv0/project",
+    "workspaceRoot": "/tmp/cline-autonomy-dynamic-loop-canary-jYmSv0/project",
+    "teamName": "team-lUJzE",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "xxxxxxx",    
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 12544,
+        "outputTokens": 53,
+        "cacheReadTokens": 128,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 12544,
+        "outputTokens": 53,
+        "cacheReadTokens": 128,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796121271449_lbma7/1796121271449_lbma7.messages.json",
+    "updatedAt": "2026-12-01T10:34:33.144Z"
+  },
+  {
+    "sessionId": "1796121149334_4zu9o",
+    "source": "cli",
+    "pid": 1996752,
+    "startedAt": "2026-12-01T10:32:29.341Z",
+    "endedAt": "2026-12-01T10:32:58.991Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": false,
+    "provider": "sr-proxy",
+    "model": "GaussO3.6",
+    "cwd": "/tmp/cline-autonomy-loop-canary-bXaYHg/project",
+    "workspaceRoot": "/tmp/cline-autonomy-loop-canary-bXaYHg/project",
+    "teamName": "team-UrBYs",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "xxxxxxx",    
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxxxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 12344,
+        "outputTokens": 7,
+        "cacheReadTokens": 128,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 12344,
+        "outputTokens": 7,
+        "cacheReadTokens": 128,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796121149334_4zu9o/1796121149334_4zu9o.messages.json",
+    "updatedAt": "2026-12-01T10:32:58.991Z"
+  },
+  {
+    "sessionId": "1796121089324_s21si",
+    "source": "cli",
+    "pid": 1996218,
+    "startedAt": "2026-12-01T10:31:29.331Z",
+    "endedAt": "2026-12-01T10:31:30.197Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": false,
+    "provider": "sr-proxy",
+    "model": "GaussO3.6",
+    "cwd": "/tmp/cline-autonomy-loop-canary-bXaYHg/project",
+    "workspaceRoot": "/tmp/cline-autonomy-loop-canary-bXaYHg/project",
+    "teamName": "team-qFvNQ",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "xxxxxxx",    
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxxxxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 12344,
+        "outputTokens": 7,
+        "cacheReadTokens": 128,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 12344,
+        "outputTokens": 7,
+        "cacheReadTokens": 128,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796121089324_s21si/1796121089324_s21si.messages.json",
+    "updatedAt": "2026-12-01T10:31:30.197Z"
+  },
+  {
+    "sessionId": "1796121021739_c0cl1",
+    "source": "cli",
+    "pid": 1995889,
+    "startedAt": "2026-12-01T10:30:21.747Z",
+    "endedAt": "2026-12-01T10:30:23.059Z",
+    "exitCode": 0,
+    "status": "completed",
+    "interactive": false,
+    "provider": "sr-proxy",
+    "model": "GaussO3.6",
+    "cwd": "/tmp/cline-autonomy-teams-canary-3kKyCd/project",
+    "workspaceRoot": "/tmp/cline-autonomy-teams-canary-3kKyCd/project",
+    "teamName": "team-TQskY",
+    "enableTools": true,
+    "enableSpawn": true,
+    "enableTeams": true,
+    "isSubagent": false,
+    "prompt": "xxxxxxx",    
+    "metadata": {
+      "sessionHistoryOrigin": {
+        "mode": "user",
+        "version": "2.3.0"
+      },
+      "title": "xxxxxxxxxx",
+      "totalCost": 0,
+      "aggregatedAgentsCost": 0,
+      "usage": {
+        "inputTokens": 12340,
+        "outputTokens": 5,
+        "cacheReadTokens": 128,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      },
+      "aggregateUsage": {
+        "inputTokens": 12340,
+        "outputTokens": 5,
+        "cacheReadTokens": 128,
+        "cacheWriteTokens": 0,
+        "totalCost": 0
+      }
+    },
+    "messagesPath": "/home/qaz/.cline-sr/data/sessions/1796121021739_c0cl1/1796121021739_c0cl1.messages.json",
+    "updatedAt": "2026-12-01T10:30:23.059Z"
+  }
+]
