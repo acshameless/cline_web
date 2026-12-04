@@ -36,7 +36,13 @@ jobs:
       - name: Build Linux Binary (GLIBC 2.17+ Compatible with Shared Python)
         if: matrix.platform == 'linux'
         run: |
-          docker run --rm -v "$PWD":/src cdrx/pyinstaller-linux:python3             "pyinstaller --onefile --name cline-hub-linux-amd64 --clean cline_hub.py"
+          docker run --rm -v "$PWD":/src cdrx/pyinstaller-linux:python3 "pyinstaller --onefile --name cline-hub-linux-amd64 --clean cline_hub.py && chmod +x dist/cline-hub-linux-amd64"
+
+      - name: Smoke Test Linux Binary
+        if: matrix.platform == 'linux'
+        run: |
+          ./dist/cline-hub-linux-amd64 --help
+          ./dist/cline-hub-linux-amd64 web --help
 
       - name: Set up Python (Windows)
         if: matrix.platform == 'windows'
@@ -51,6 +57,12 @@ jobs:
       - name: Build Windows Executable
         if: matrix.platform == 'windows'
         run: pyinstaller --onefile --name cline-hub-windows-amd64 --clean cline_hub.py
+
+      - name: Smoke Test Windows Executable
+        if: matrix.platform == 'windows'
+        run: |
+          .\dist\cline-hub-windows-amd64.exe --help
+          .\dist\cline-hub-windows-amd64.exe web --help
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
