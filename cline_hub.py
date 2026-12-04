@@ -21,6 +21,19 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from socketserver import ThreadingMixIn
 
+
+def _configure_stdio():
+    """确保在英文 Windows (cp1252) 等非 UTF-8 控制台下输出中文不触发 UnicodeEncodeError"""
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+_configure_stdio()
+
 # ==========================================
 # 0. 全局常量与独立元数据存储（严格隔离原始数据）
 # ==========================================
