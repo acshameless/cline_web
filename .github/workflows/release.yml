@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release 版本号 (例如 v1.0.0)'
+        description: 'Release 版本号标签（例如 v1.0.0）'
         required: true
         default: 'v1.0.0'
 
@@ -16,19 +16,18 @@ permissions:
 
 jobs:
   build-linux:
-    name: Build Linux (manylinux2014 / GLIBC 2.17+)
-    runs-on: ubuntu-latest
-    container:
-      image: quay.io/pypa/manylinux2014_x86_64
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install PyInstaller
-        run: /opt/python/cp310-cp310/bin/pip install --upgrade pip pyinstaller
-
-      - name: Build Linux binary
-        run: /opt/python/cp310-cp310/bin/pyinstaller --onefile --name cline-hub-linux-amd64 --clean cline_hub.py
+      - name: Build Linux binary inside manylinux2014 (GLIBC 2.17+ compatible)
+        run: |
+          docker run --rm -v "$PWD":/workspace -w /workspace quay.io/pypa/manylinux2014_x86_64 bash -c "
+            /opt/python/cp310-cp310/bin/pip install --no-cache-dir pyinstaller &&
+            /opt/python/cp310-cp310/bin/pyinstaller --onefile --name cline-hub-linux-amd64 --clean cline_hub.py &&
+            chmod +x dist/cline-hub-linux-amd64
+          "
 
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
@@ -37,19 +36,18 @@ jobs:
           path: dist/cline-hub-linux-amd64
 
   build-windows:
-    name: Build Windows (x64)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Python 3.10
+      - name: Set up Python 3.10
         uses: actions/setup-python@v5
         with:
           python-version: '3.10'
 
       - name: Install PyInstaller
-        run: pip install --upgrade pip pyinstaller
+        run: pip install pyinstaller
 
       - name: Build Windows executable
         run: pyinstaller --onefile --name cline-hub-windows-amd64 --clean cline_hub.py
@@ -61,30 +59,29 @@ jobs:
           path: dist/cline-hub-windows-amd64.exe
 
   release:
-    name: Create GitHub Release
     needs: [build-linux, build-windows]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
-          path: artifacts
+          path: release-assets
 
       - name: Determine Release Tag
-        id: vars
+        id: tag
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            echo "TAG=${{ github.event.inputs.tag_name }}" >> $GITHUB_OUTPUT
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            echo "value=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
           else
-            echo "TAG=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+            echo "value=${{ github.event.inputs.tag_name }}" >> $GITHUB_OUTPUT
           fi
 
-      - name: Publish Release
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.vars.outputs.TAG }}
-          name: Release ${{ steps.vars.outputs.TAG }}
+          tag_name: ${{ steps.tag.outputs.value }}
+          name: Cline Hub ${{ steps.tag.outputs.value }}
           generate_release_notes: true
           files: |
-            artifacts/cline-hub-linux-amd64/cline-hub-linux-amd64
-            artifacts/cline-hub-windows-amd64.exe/cline-hub-windows-amd64.exe
+            release-assets/cline-hub-linux-amd64/cline-hub-linux-amd64
+            release-assets/cline-hub-windows-amd64.exe/cline-hub-windows-amd64.exe
