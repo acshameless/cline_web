@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release 版本号标签（例如 v1.0.0）'
+        description: 'Release 版本号（例如 v1.0.0）'
         required: true
         default: 'v1.0.0'
 
@@ -15,73 +15,72 @@ permissions:
   contents: write
 
 jobs:
-  build-linux:
-    runs-on: ubuntu-22.04
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            platform: linux
+            artifact_name: cline-hub-linux-amd64
+            bin_name: cline-hub-linux-amd64
+          - os: windows-latest
+            platform: windows
+            artifact_name: cline-hub-windows-amd64.exe
+            bin_name: cline-hub-windows-amd64.exe
+
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build Linux binary inside manylinux2014 (GLIBC 2.17+ compatible)
+      - name: Build Linux Binary (GLIBC 2.17+ Compatible with Shared Python)
+        if: matrix.platform == 'linux'
         run: |
-          docker run --rm -v "$PWD":/workspace -w /workspace quay.io/pypa/manylinux2014_x86_64 bash -c "
-            /opt/python/cp310-cp310/bin/pip install --no-cache-dir pyinstaller &&
-            /opt/python/cp310-cp310/bin/pyinstaller --onefile --name cline-hub-linux-amd64 --clean cline_hub.py &&
-            chmod +x dist/cline-hub-linux-amd64
-          "
+          docker run --rm -v "$PWD":/src cdrx/pyinstaller-linux:python3             "pyinstaller --onefile --name cline-hub-linux-amd64 --clean cline_hub.py"
 
-      - name: Upload Linux artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: cline-hub-linux-amd64
-          path: dist/cline-hub-linux-amd64
-
-  build-windows:
-    runs-on: windows-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python 3.10
+      - name: Set up Python (Windows)
+        if: matrix.platform == 'windows'
         uses: actions/setup-python@v5
         with:
           python-version: '3.10'
 
-      - name: Install PyInstaller
+      - name: Install PyInstaller (Windows)
+        if: matrix.platform == 'windows'
         run: pip install pyinstaller
 
-      - name: Build Windows executable
+      - name: Build Windows Executable
+        if: matrix.platform == 'windows'
         run: pyinstaller --onefile --name cline-hub-windows-amd64 --clean cline_hub.py
 
-      - name: Upload Windows artifact
+      - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: cline-hub-windows-amd64.exe
-          path: dist/cline-hub-windows-amd64.exe
+          name: ${{ matrix.artifact_name }}
+          path: dist/${{ matrix.bin_name }}
 
   release:
-    needs: [build-linux, build-windows]
+    needs: build
     runs-on: ubuntu-22.04
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
+          merge-multiple: true
 
       - name: Determine Release Tag
         id: tag
         run: |
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            echo "value=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "name=${{ github.event.inputs.tag_name }}" >> $GITHUB_OUTPUT
           else
-            echo "value=${{ github.event.inputs.tag_name }}" >> $GITHUB_OUTPUT
+            echo "name=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
           fi
 
-      - name: Publish GitHub Release
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.tag.outputs.value }}
-          name: Cline Hub ${{ steps.tag.outputs.value }}
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: Cline Hub ${{ steps.tag.outputs.name }}
           generate_release_notes: true
-          files: |
-            release-assets/cline-hub-linux-amd64/cline-hub-linux-amd64
-            release-assets/cline-hub-windows-amd64.exe/cline-hub-windows-amd64.exe
+          files: release-assets/*
