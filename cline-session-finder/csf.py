@@ -1,25 +1,31 @@
 #!/usr/bin/env python3
 """
-csf (Cline Session Finder) - 替代原生 `cline history` 的跨平台轻量 CLI 工具
+csf (Cline Session Finder) - k9s 风格的跨平台 Cline CLI 会话管理 TUI
 
-核心解决三个痛点：
-1. 原生标题误导 -> 调用 `cline` CLI 自身 LLM 生成真实中文摘要与标签并本地缓存（未总结前自动提取对话首尾+涉及文件作为智能预览）
-2. 分不清相似 session -> 交互式列表 + 实时预览面板（显示真实摘要、标签、修改过的文件、首尾真实对话）
-3. 记不住打开路径 -> 强展示工作目录 cwd、支持 `csf .`（当前目录）与 `csf dirs`（按目录浏览），选中后自动 cd 到对应目录并执行 `cline --id <id>`
-
-数据安全：对 ~/.cline 与 ~/.cline-sr 严格只读（零删除保护），摘要缓存独立保存在 ~/.cline-session-finder/summaries.json。
+核心特性（零第三方依赖，支持 Linux / macOS / Windows 10+ 原生终端）：
+- k9s 经典三栏顶部状态头 + 快捷键速查 + 底部面包屑状态栏
+- 精确 CJK 中文宽字符对齐的表格视图 + 可切换底部实时预览抽屉
+- 经典 `/` 实时过滤 与 `:` 命令栏（:dirs / :here / :idle / :fav / :deep / :summarize / :q）
+- `d` 全屏可滚动对话详情视图（Describe）
+- `s` 就地调用本机 `cline` CLI LLM 生成真实摘要与标签并独立缓存（~/.cline-session-finder/summaries.json）
+- `r` 手动重命名/打标签、`f` 收藏、`c` 复制恢复命令（含 OSC-52 SSH 剪贴板支持）
+- `Enter` 退出 TUI 后自动 `cd` 到原工作目录并执行 `cline --id <id>`
+- 对 ~/.cline 与 ~/.cline-sr 严格只读（零删除保护）
 """
 import argparse
+import base64
 import json
 import os
 import platform
 import re
 import shlex
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import urllib.parse
 from datetime import datetime
 from pathlib import Path
@@ -43,10 +49,11 @@ SUMMARIZE_TMP_MARKER = "csf-summarize-tmp"
 
 _USER_INPUT_RE = re.compile(r'^\s*<user_input(?:\s+mode="([^"]*)")?\s*>([\s\S]*?)</user_input>\s*$')
 _THINKING_RE = re.compile(r"<thinking>[\s\S]*?</thinking>", re.IGNORECASE)
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
 # ==========================================
-# 1. 摘要缓存读写（独立存储，绝不碰 .cline*）
+# 1. 摘要与收藏缓存（独立存储，绝不碰 .cline*）
 # ==========================================
 
 def load_summary_cache(path=SUMMARY_CACHE_PATH):
@@ -228,11 +235,10 @@ def parse_cli_history_json(cli_data):
 
 
 def load_sessions(include_all=False, cache_path=SUMMARY_CACHE_PATH):
-    """聚合所有 CLI 会话并按 sessionId 去重，自动合并本地摘要缓存"""
+    """聚合所有 CLI 会话并按 sessionId 去重，合并本地摘要与收藏缓存"""
     by_id = {}
     is_win = os.name == "nt"
 
-    # 1) 扫描 ~/.cline / ~/.cline-sr 等目录
     for base_dir in get_cline_data_dirs():
         data_dir = base_dir / "data"
         sessions_dir = data_dir / "sessions"
@@ -282,7 +288,6 @@ def load_sessions(include_all=False, cache_path=SUMMARY_CACHE_PATH):
             }
             by_id[sid] = _merge_session(by_id.get(sid), inc)
 
-    # 2) 调用 `cline history --json` 合并运行时元数据
     try:
         res = subprocess.run(
             ["cline", "history", "--json", "--limit", "999999"],
@@ -295,7 +300,6 @@ def load_sessions(include_all=False, cache_path=SUMMARY_CACHE_PATH):
     except Exception:
         pass
 
-    # 3) 合并本地摘要缓存
     cache = load_summary_cache(cache_path)
     sessions = []
     for s in by_id.values():
@@ -307,24 +311,26 @@ def load_sessions(include_all=False, cache_path=SUMMARY_CACHE_PATH):
         s["touchedFiles"] = list(c.get("touched_files") or []) if isinstance(c.get("touched_files"), list) else []
         s["summarySource"] = str(c.get("source") or "")
         s["summaryMtime"] = float(c.get("mtime") or 0.0)
+        s["favorite"] = bool(c.get("favorite", False))
         sessions.append(s)
 
-    sessions.sort(key=lambda x: str(x.get("updatedAt", "")), reverse=True)
+    sessions.sort(key=lambda x: (1 if x.get("favorite") else 0, str(x.get("updatedAt", ""))), reverse=True)
     return sessions
 
 
 # ==========================================
-# 3. 对话精华提取（供预览 & 供 cline LLM 总结）
+# 3. 对话精华提取与 LLM 摘要生成
 # ==========================================
 
 def extract_session_digest(messages_path, max_user_turns=4, max_chars=2400):
-    """从 .messages.json 提取高信噪比精华：用户首尾诉求、最后助手结论、工具触及的文件/命令"""
     info = {
         "userTurns": [],
         "lastAssistant": "",
         "touchedFiles": [],
         "toolsUsed": [],
         "turnCount": 0,
+        "conversation": [],
+        "digestText": "",
     }
     if not messages_path or not Path(messages_path).exists():
         return info
@@ -364,8 +370,8 @@ def extract_session_digest(messages_path, max_user_turns=4, max_chars=2400):
             continue
         role = str(m.get("role") or m.get("type") or "").lower()
         content = m.get("content")
+        turn_tools = []
 
-        # 收集 tool_use 里的文件路径与工具名
         if isinstance(content, list):
             for blk in content:
                 if not isinstance(blk, dict):
@@ -374,6 +380,7 @@ def extract_session_digest(messages_path, max_user_turns=4, max_chars=2400):
                 if btype in ("tool_use", "tool_call", "function_call"):
                     tname = str(blk.get("name") or "")
                     add_tool(tname)
+                    turn_tools.append(tname)
                     inp = blk.get("input") if isinstance(blk.get("input"), dict) else {}
                     for fk in ("path", "file_path", "filePath", "target_file", "filename"):
                         if fk in inp:
@@ -382,7 +389,9 @@ def extract_session_digest(messages_path, max_user_turns=4, max_chars=2400):
             for tc in m["tool_calls"]:
                 if isinstance(tc, dict):
                     fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
-                    add_tool(str(fn.get("name") or ""))
+                    tname = str(fn.get("name") or "")
+                    add_tool(tname)
+                    turn_tools.append(tname)
                     try:
                         args = json.loads(fn.get("arguments") or "{}") if isinstance(fn.get("arguments"), str) else {}
                         for fk in ("path", "file_path", "filePath", "filename"):
@@ -393,17 +402,21 @@ def extract_session_digest(messages_path, max_user_turns=4, max_chars=2400):
 
         txt = extract_text_safe(content).strip()
         txt = _THINKING_RE.sub("", txt).strip()
-        txt, _ = strip_user_input_tag(txt)
-        if not txt:
+        txt, mode = strip_user_input_tag(txt)
+        if not txt and not turn_tools:
             continue
 
         if role == "user":
             info["turnCount"] += 1
-            all_user.append(txt[:400])
+            if txt:
+                all_user.append(txt[:400])
+                info["conversation"].append(("USER" + (f" [{mode}]" if mode else ""), txt[:1200]))
         elif role == "assistant":
-            last_asst = txt[:500]
+            if txt:
+                last_asst = txt[:500]
+            label = "ASSISTANT" + (f" (tools: {', '.join(turn_tools[:4])})" if turn_tools else "")
+            info["conversation"].append((label, txt[:1200] if txt else f"[调用工具: {', '.join(turn_tools)}]"))
 
-    # 取首 2 条 + 尾 2 条用户真实指令（去重）
     if len(all_user) <= max_user_turns:
         selected_users = all_user
     else:
@@ -414,7 +427,6 @@ def extract_session_digest(messages_path, max_user_turns=4, max_chars=2400):
     info["touchedFiles"] = files_seen[:12]
     info["toolsUsed"] = tools_seen[:10]
 
-    # 拼装紧凑文本摘要供 LLM 消费
     parts = []
     if info["touchedFiles"]:
         parts.append("涉及文件: " + ", ".join(info["touchedFiles"]))
@@ -424,18 +436,15 @@ def extract_session_digest(messages_path, max_user_turns=4, max_chars=2400):
         parts.append(f"用户消息{idx}: {ut}")
     if last_asst:
         parts.append(f"助手最终回复: {last_asst}")
-    digest_text = "\n".join(parts)
-    info["digestText"] = digest_text[:max_chars]
+    info["digestText"] = "\n".join(parts)[:max_chars]
     return info
 
 
 def build_heuristic_summary(session, digest=None):
-    """零延迟启发式摘要：当尚未用 cline LLM 总结时，避免被误导性原标题欺骗"""
     if digest is None:
         digest = extract_session_digest(session.get("messagesPath", ""))
     turns = digest.get("userTurns") or []
     files = digest.get("touchedFiles") or []
-    # 如果第一条只是 "hi" 之类很短的话，优先取后面更有信息量的用户消息
     meaningful = [t.splitlines()[0].strip() for t in turns if len(t.strip()) >= 8]
     base = meaningful[-1] if meaningful else (turns[-1].splitlines()[0].strip() if turns else session.get("rawTitle", ""))
     base = re.sub(r"\s+", " ", base)[:68]
@@ -446,12 +455,7 @@ def build_heuristic_summary(session, digest=None):
     return base or session.get("rawTitle", "")
 
 
-# ==========================================
-# 4. 调用 cline CLI 自身能力生成真实摘要
-# ==========================================
-
 def _parse_llm_json_response(raw_output):
-    """兼容 cline --json (NDJSON) 与普通纯文本响应，提取 {summary, tags}"""
     text_candidates = []
     for line in raw_output.splitlines():
         line_s = line.strip()
@@ -469,7 +473,6 @@ def _parse_llm_json_response(raw_output):
             pass
     text_candidates.append(raw_output)
 
-    # 从后往前找包含 "summary" 的 JSON 块
     for blob in reversed(text_candidates):
         for m in reversed(list(re.finditer(r"\{[\s\S]*?\}", blob))):
             try:
@@ -482,7 +485,6 @@ def _parse_llm_json_response(raw_output):
 
 
 def summarize_with_cline_cli(session, digest, model="", cline_cmd="", timeout=90):
-    """调用本机 cline CLI 非交互模式，基于对话精华生成精准中文摘要与标签"""
     prompt = (
         "请根据下面这段 Cline 历史会话记录，提炼该会话**真正完成或讨论的核心任务**（不要被第一句闲聊或误导性标题干扰）。\n"
         "严格要求：\n"
@@ -530,68 +532,46 @@ def summarize_with_cline_cli(session, digest, model="", cline_cmd="", timeout=90
         return None
 
 
-def cmd_summarize(args):
-    sessions = load_sessions(include_all=args.all)
-    cache = load_summary_cache()
-    targets = []
-    for s in sessions:
-        sid = s["id"]
-        entry = cache.get(sid, {})
-        needs = args.force or not entry.get("summary") or (s.get("mtime", 0) > float(entry.get("mtime", 0)) + 1.0)
-        if args.here and not _is_under_cwd(s.get("cwd", ""), os.getcwd()):
-            continue
-        if needs:
-            targets.append(s)
+def summarize_one_session(session, cache_path=SUMMARY_CACHE_PATH, model="", cline_cmd="", heuristic_only=False):
+    """总结单条会话并写入本地缓存，返回 (summary, tags, source)"""
+    digest = extract_session_digest(session.get("messagesPath", ""))
+    result = None
+    if not heuristic_only:
+        result = summarize_with_cline_cli(
+            session, digest, model=model, cline_cmd=cline_cmd or os.environ.get("CSF_CLINE_CMD", "")
+        )
+    if result:
+        summary = result["summary"]
+        tags = result["tags"]
+        source = result["source"]
+    else:
+        summary = build_heuristic_summary(session, digest)
+        tags = digest.get("touchedFiles", [])[:3]
+        source = "heuristic"
 
-    if args.limit > 0:
-        targets = targets[:args.limit]
-
-    if not targets:
-        print("所有符合条件的会话都已有最新摘要缓存（如需强制重算请加 --force）。")
-        return
-
-    print(f"准备使用 cline CLI 为 {len(targets)} 条会话生成真实摘要（临时目录隔离，不污染项目）...")
-    ok_cnt = 0
-    for idx, s in enumerate(targets, 1):
-        sid = s["id"]
-        digest = extract_session_digest(s.get("messagesPath", ""))
-        short_cwd = shorten_path(s.get("cwd", ""))
-        print(f"[{idx}/{len(targets)}] {sid} ({short_cwd}) ...", end=" ", flush=True)
-
-        result = None
-        if not args.heuristic_only:
-            result = summarize_with_cline_cli(
-                s, digest, model=args.model or "", cline_cmd=args.cline_cmd or os.environ.get("CSF_CLINE_CMD", "")
-            )
-
-        if result:
-            summary = result["summary"]
-            tags = result["tags"]
-            source = result["source"]
-            ok_cnt += 1
-            print(f"OK -> {summary}")
-        else:
-            summary = build_heuristic_summary(s, digest)
-            tags = digest.get("touchedFiles", [])[:3]
-            source = "heuristic"
-            print(f"降级启发式 -> {summary}")
-
-        cache[sid] = {
-            "mtime": s.get("mtime", 0.0),
-            "summary": summary,
-            "tags": tags,
-            "touched_files": digest.get("touchedFiles", []),
-            "cwd": s.get("cwd", ""),
-            "source": source,
-            "updated_at": datetime.now().isoformat(timespec="seconds"),
-        }
-        save_summary_cache(cache)
-
-    print(f"\n完成！LLM 精准总结 {ok_cnt}/{len(targets)} 条，缓存已保存至 {SUMMARY_CACHE_PATH}")
+    cache = load_summary_cache(cache_path)
+    prev = cache.get(session["id"], {})
+    cache[session["id"]] = {
+        "mtime": session.get("mtime", 0.0),
+        "summary": summary,
+        "tags": tags,
+        "touched_files": digest.get("touchedFiles", []),
+        "cwd": session.get("cwd", ""),
+        "source": source,
+        "favorite": bool(prev.get("favorite", session.get("favorite", False))),
+        "updated_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    save_summary_cache(cache, cache_path)
+    session["summary"] = summary
+    session["tags"] = tags
+    session["touchedFiles"] = digest.get("touchedFiles", [])
+    session["summarySource"] = source
+    session["summaryMtime"] = session.get("mtime", 0.0)
+    return summary, tags, source
 
 
 # ==========================================
-# 5. 路径辅助、恢复命令与交互式检索
+# 4. 路径辅助、剪贴板与会话过滤
 # ==========================================
 
 def shorten_path(p):
@@ -635,44 +615,40 @@ def build_resume_command(session_id, cwd, target_os=None):
         return cli_part
 
 
+def copy_to_clipboard(text):
+    """跨平台复制到剪贴板（支持 macOS/Windows/Linux 以及 SSH 下的 OSC-52 转义序列）"""
+    sys_name = platform.system()
+    try:
+        if sys_name == "Darwin" and shutil.which("pbcopy"):
+            subprocess.run(["pbcopy"], input=text.encode("utf-8"), check=True)
+            return True
+        if sys_name == "Windows":
+            subprocess.run(["clip"], input=text.encode("utf-16le"), check=True)
+            return True
+        for cmd in (["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]):
+            if shutil.which(cmd[0]):
+                subprocess.run(cmd, input=text.encode("utf-8"), check=True)
+                return True
+    except Exception:
+        pass
+    # 降级：发送 OSC-52 终端剪贴板序列（支持大多数现代终端 & SSH）
+    try:
+        b64 = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        sys.stdout.write(f"\x1b]52;c;{b64}\x07")
+        sys.stdout.flush()
+        return True
+    except Exception:
+        return False
+
+
 def display_title(s):
     if s.get("summary"):
-        tag_str = (" [" + ",".join(s["tags"][:3]) + "]") if s.get("tags") else ""
+        tag_str = (" #" + " #".join(s["tags"][:3])) if s.get("tags") else ""
         return f"{s['summary']}{tag_str}"
     return f"[待总结] {s.get('rawTitle', '')}"
 
 
-def print_preview(session):
-    digest = extract_session_digest(session.get("messagesPath", ""))
-    print("=" * 72)
-    print(f"Session ID : {session['id']}")
-    print(f"工作目录   : {session.get('cwd') or '(未记录)'}")
-    print(f"状态 / 模型: {session.get('status') or '-'}  |  {session.get('model') or '-'}  |  {str(session.get('updatedAt', ''))[:16].replace('T', ' ')}")
-    if session.get("summary"):
-        print(f"真实摘要   : {session['summary']}  ({session.get('summarySource') or 'cached'})")
-    else:
-        print(f"智能预览   : {build_heuristic_summary(session, digest)}")
-    print(f"原始标题   : {session.get('rawTitle') or '-'}")
-    if session.get("tags"):
-        print(f"标签       : {', '.join(session['tags'])}")
-    files = session.get("touchedFiles") or digest.get("touchedFiles") or []
-    if files:
-        print(f"涉及文件   : {', '.join(files[:8])}")
-    print(f"恢复命令   : {build_resume_command(session['id'], session.get('cwd', ''))}")
-    print("-" * 72)
-    turns = digest.get("userTurns") or []
-    if turns:
-        print("关键用户消息:")
-        for idx, t in enumerate(turns, 1):
-            one_line = re.sub(r"\s+", " ", t).strip()[:180]
-            print(f"  {idx}. {one_line}")
-    if digest.get("lastAssistant"):
-        one_asst = re.sub(r"\s+", " ", digest["lastAssistant"]).strip()[:220]
-        print(f"\n最后回复:\n  {one_asst}")
-    print("=" * 72)
-
-
-def filter_sessions(sessions, keyword="", here=False, cwd_filter="", deep=False):
+def filter_sessions(sessions, keyword="", here=False, cwd_filter="", deep=False, idle_only=False, fav_only=False):
     cur_dir = os.getcwd()
     kw = (keyword or "").strip().lower()
     out = []
@@ -680,6 +656,10 @@ def filter_sessions(sessions, keyword="", here=False, cwd_filter="", deep=False)
         if here and not _is_under_cwd(s.get("cwd", ""), cur_dir):
             continue
         if cwd_filter and _norm_path(s.get("cwd", "")) != _norm_path(cwd_filter):
+            continue
+        if idle_only and s.get("status") != "idle":
+            continue
+        if fav_only and not s.get("favorite"):
             continue
         if kw:
             hay = " ".join([
@@ -720,109 +700,1139 @@ def resume_session(session, print_only=False):
     subprocess.run(["cline", "--id", session["id"]], shell=(os.name == "nt"))
 
 
-def interactive_pick(sessions, use_fzf=True, print_only=False):
-    if not sessions:
-        print("未找到匹配的 Cline CLI 会话（提示：可加 --all 包含测试/非交互会话，或运行 csf summarize 生成真实摘要）。")
-        return
+# ==========================================
+# 5. k9s 风格零依赖跨平台 TUI 引擎
+# ==========================================
 
-    selected = None
-    if use_fzf and shutil.which("fzf"):
-        script_path = os.path.abspath(__file__)
-        py_exe = shlex.quote(sys.executable) if os.name != "nt" else f'"{sys.executable}"'
-        sc_arg = shlex.quote(script_path) if os.name != "nt" else f'"{script_path}"'
-        preview_cmd = f"{py_exe} {sc_arg} preview {{1}}"
+# k9s 经典 256 色调色板
+RESET = "\x1b[0m"
+BOLD = "\x1b[1m"
+DIM = "\x1b[2m"
+FG_CYAN = "\x1b[38;5;51m"       # k9s 标志性边框/键位青色
+FG_BLUE = "\x1b[38;5;75m"       # 目录/路径蓝
+FG_GREEN = "\x1b[38;5;48m"      # idle / 活跃绿
+FG_YELLOW = "\x1b[38;5;220m"    # 收藏 / 标题 / 提示金黄
+FG_ORANGE = "\x1b[38;5;208m"    # 命令栏 / 警告橙
+FG_MAGENTA = "\x1b[38;5;177m"   # 模型紫
+FG_GRAY = "\x1b[38;5;244m"      # 辅助灰
+FG_WHITE = "\x1b[38;5;255m"     # 正文白
+FG_BORDER = "\x1b[38;5;38m"     # k9s 面板边框青蓝
+BG_SEL = "\x1b[48;5;24m\x1b[38;5;231m"   # k9s 选中高亮条（深青底白字）
+BG_CRUMB = "\x1b[48;5;31m\x1b[38;5;231m" # 底部面包屑胶囊
+BG_BAR = "\x1b[48;5;235m"
 
-        lines = []
-        for s in sessions:
-            dt = str(s.get("updatedAt", ""))[:16].replace("T", " ")
-            st = "●" if s.get("status") == "idle" else " "
-            cwd_s = shorten_path(s.get("cwd", ""))
-            title_s = display_title(s).replace("\t", " ").replace("\n", " ")
-            lines.append(f"{s['id']}\t{st} {dt}\t{cwd_s}\t{title_s}")
 
-        proc = subprocess.run(
-            [
-                "fzf",
-                "--delimiter=\t",
-                "--with-nth=2,3,4",
-                "--preview", preview_cmd,
-                "--preview-window=down:45%:wrap",
-                "--header=Cline Session Finder | 输入摘要/目录/标签过滤 | 回车自动 cd 并恢复会话",
-                "--height=90%",
-                "--layout=reverse",
-                "--border",
-            ],
-            input="\n".join(lines),
-            text=True,
-            capture_output=True,
-            encoding="utf-8",
+def char_width(ch):
+    """计算单个字符在终端中占用的显示列宽（精准支持中文双宽字符）"""
+    if not ch:
+        return 0
+    o = ord(ch)
+    if o < 32 or o == 127:
+        return 0
+    if unicodedata.combining(ch):
+        return 0
+    ea = unicodedata.east_asian_width(ch)
+    return 2 if ea in ("W", "F") else 1
+
+
+def display_width(text):
+    """计算不含 ANSI 转义序列的字符串显示列宽"""
+    plain = _ANSI_RE.sub("", str(text or ""))
+    return sum(char_width(c) for c in plain)
+
+
+def truncate_display(text, max_width, suffix="…"):
+    """按终端显示列宽安全截断纯文本，避免破坏右侧边框"""
+    s = str(text or "").replace("\r", "").replace("\n", " ").replace("\t", " ")
+    if max_width <= 0:
+        return ""
+    if display_width(s) <= max_width:
+        return s
+    suf_w = display_width(suffix)
+    limit = max(0, max_width - suf_w)
+    out = []
+    w = 0
+    for ch in s:
+        cw = char_width(ch)
+        if w + cw > limit:
+            break
+        out.append(ch)
+        w += cw
+    return "".join(out) + (suffix if max_width >= suf_w else "")
+
+
+def pad_display(text, width):
+    """按显示列宽左对齐填充空格（支持含 ANSI 颜色码的字符串）"""
+    dw = display_width(text)
+    if dw >= width:
+        return text
+    return text + (" " * (width - dw))
+
+
+def clip_ansi(text, max_width):
+    """按显示列宽裁剪含 ANSI 颜色码的字符串，绝不超宽且自动补齐 RESET"""
+    if max_width <= 0:
+        return ""
+    if display_width(text) <= max_width:
+        return text
+    out = []
+    w = 0
+    i = 0
+    s = str(text)
+    n = len(s)
+    has_ansi = False
+    while i < n:
+        m = _ANSI_RE.match(s, i)
+        if m:
+            out.append(m.group(0))
+            has_ansi = True
+            i = m.end()
+            continue
+        ch = s[i]
+        cw = char_width(ch)
+        if w + cw > max_width:
+            break
+        out.append(ch)
+        w += cw
+        i += 1
+    if has_ansi:
+        out.append(RESET)
+    return "".join(out)
+
+
+def fit_ansi(text, width):
+    """先裁剪再填充，严格保证输出显示宽度 == width"""
+    return pad_display(clip_ansi(text, width), width)
+
+
+def wrap_display(text, width):
+    """按显示列宽自动换行，供详情/预览面板使用"""
+    if width <= 4:
+        return [str(text or "")]
+    lines = []
+    for raw_line in str(text or "").replace("\r", "").split("\n"):
+        if not raw_line:
+            lines.append("")
+            continue
+        cur = []
+        w = 0
+        for ch in raw_line:
+            cw = char_width(ch)
+            if w + cw > width and cur:
+                lines.append("".join(cur))
+                cur = [ch]
+                w = cw
+            else:
+                cur.append(ch)
+                w += cw
+        if cur:
+            lines.append("".join(cur))
+    return lines
+
+
+class RawTerminal:
+    """跨平台原生终端控制器（Linux/macOS termios + Windows msvcrt/VT100）"""
+
+    def __init__(self):
+        self._is_win = (os.name == "nt")
+        self._orig_termios = None
+        self._fd = None
+        self.resized = False
+
+    def __enter__(self):
+        if self._is_win:
+            try:
+                import ctypes
+                kernel32 = ctypes.windll.kernel32
+                handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+                mode = ctypes.c_uint32()
+                if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+                    kernel32.SetConsoleMode(handle, mode.value | 0x0004)  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+            except Exception:
+                pass
+        else:
+            import termios
+            import tty
+            self._fd = sys.stdin.fileno()
+            self._orig_termios = termios.tcgetattr(self._fd)
+            tty.setraw(self._fd)
+            try:
+                signal.signal(signal.SIGWINCH, self._on_resize)
+            except Exception:
+                pass
+        # 进入备用屏幕缓冲区 + 隐藏光标
+        sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H")
+        sys.stdout.flush()
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        sys.stdout.write("\x1b[0m\x1b[?25h\x1b[?1049l")
+        sys.stdout.flush()
+        if not self._is_win and self._orig_termios is not None and self._fd is not None:
+            import termios
+            termios.tcsetattr(self._fd, termios.TCSADRAIN, self._orig_termios)
+
+    def _on_resize(self, signum, frame):
+        self.resized = True
+
+    def get_size(self):
+        sz = shutil.get_terminal_size((120, 32))
+        return max(60, sz.columns), max(16, sz.lines)
+
+    def read_key(self, timeout=0.15):
+        """读取单个按键，返回标准化键名（UP/DOWN/ENTER/ESC/BACKSPACE/PGUP/PGDN/TAB/CTRL_C/字符）"""
+        if self._is_win:
+            import msvcrt
+            import time
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                if msvcrt.kbhit():
+                    ch = msvcrt.getwch()
+                    if ch in ("\x00", "\xe0"):
+                        code = msvcrt.getwch()
+                        return {"H": "UP", "P": "DOWN", "K": "LEFT", "M": "RIGHT", "I": "PGUP", "Q": "PGDN", "G": "HOME", "O": "END"}.get(code, "")
+                    if ch == "\r":
+                        return "ENTER"
+                    if ch == "\x1b":
+                        return "ESC"
+                    if ch == "\x08":
+                        return "BACKSPACE"
+                    if ch == "\t":
+                        return "TAB"
+                    if ch == "\x03":
+                        return "CTRL_C"
+                    if ch == "\x04":
+                        return "CTRL_D"
+                    if ch == "\x15":
+                        return "CTRL_U"
+                    return ch
+                time.sleep(0.015)
+            return None
+        else:
+            import select
+            r, _, _ = select.select([sys.stdin], [], [], timeout)
+            if not r:
+                return None
+            b1 = os.read(self._fd, 1)
+            if not b1:
+                return None
+            if b1 == b"\x03":
+                return "CTRL_C"
+            if b1 == b"\x04":
+                return "CTRL_D"
+            if b1 == b"\x15":
+                return "CTRL_U"
+            if b1 in (b"\r", b"\n"):
+                return "ENTER"
+            if b1 == b"\t":
+                return "TAB"
+            if b1 in (b"\x7f", b"\x08"):
+                return "BACKSPACE"
+            if b1 == b"\x1b":
+                # 检查是否为方向键/翻页转义序列
+                r2, _, _ = select.select([sys.stdin], [], [], 0.03)
+                if not r2:
+                    return "ESC"
+                b2 = os.read(self._fd, 1)
+                if b2 == b"[":
+                    r3, _, _ = select.select([sys.stdin], [], [], 0.03)
+                    if not r3:
+                        return "ESC"
+                    b3 = os.read(self._fd, 1)
+                    if b3 == b"A":
+                        return "UP"
+                    if b3 == b"B":
+                        return "DOWN"
+                    if b3 == b"C":
+                        return "RIGHT"
+                    if b3 == b"D":
+                        return "LEFT"
+                    if b3 == b"H":
+                        return "HOME"
+                    if b3 == b"F":
+                        return "END"
+                    if b3 in (b"5", b"6"):
+                        select.select([sys.stdin], [], [], 0.02)
+                        os.read(self._fd, 1)
+                        return "PGUP" if b3 == b"5" else "PGDN"
+                return "ESC"
+
+            # 读取完整 UTF-8 多字节字符（支持中文过滤输入！）
+            buf = b1
+            first = b1[0]
+            need = 0
+            if (first & 0xE0) == 0xC0:
+                need = 1
+            elif (first & 0xF0) == 0xE0:
+                need = 2
+            elif (first & 0xF8) == 0xF0:
+                need = 3
+            if need:
+                buf += os.read(self._fd, need)
+            try:
+                return buf.decode("utf-8", errors="ignore")
+            except Exception:
+                return None
+
+
+class K9sTUI:
+    """k9s 风格的 Cline Session Finder 交互界面"""
+
+    def __init__(self, initial_keyword="", here=False, include_all=False, start_view="sessions", print_only=False, cache_path=SUMMARY_CACHE_PATH):
+        self.cache_path = cache_path
+        self.include_all = include_all
+        self.here = here
+        self.idle_only = False
+        self.fav_only = False
+        self.deep_query = ""
+        self.filter_text = initial_keyword or ""
+        self.cwd_drill = ""
+        self.print_only = print_only
+
+        # 视图模式: "sessions" | "dirs" | "describe" | "help"
+        self.view = start_view
+        self.prev_view = "sessions"
+        self.show_preview = True
+
+        # 输入模式: None | "filter" | "command" | "rename_summary" | "rename_tags"
+        self.input_mode = None
+        self.input_buf = ""
+        self._rename_tmp_summary = ""
+
+        # 列表状态
+        self.all_sessions = []
+        self.filtered = []
+        self.dir_rows = []
+        self.selected_idx = 0
+        self.scroll_offset = 0
+        self.describe_lines = []
+        self.describe_scroll = 0
+        self.digest_cache = {}
+
+        # 状态提示
+        self.status_msg = "就绪 | 按 / 过滤 · : 命令 · s 生成真实摘要 · Enter 自动 cd 恢复"
+        self.status_kind = "info"
+        self.chosen_session = None
+
+        self.reload_data()
+
+    def reload_data(self):
+        self.all_sessions = load_sessions(include_all=self.include_all, cache_path=self.cache_path)
+        self.apply_filters()
+
+    def apply_filters(self):
+        kw = self.deep_query or self.filter_text
+        self.filtered = filter_sessions(
+            self.all_sessions,
+            keyword=kw,
+            here=self.here,
+            cwd_filter=self.cwd_drill,
+            deep=bool(self.deep_query),
+            idle_only=self.idle_only,
+            fav_only=self.fav_only,
         )
-        if proc.returncode == 0 and proc.stdout.strip():
-            sel_id = proc.stdout.strip().split("\t")[0]
-            selected = next((s for s in sessions if s["id"] == sel_id), None)
-    else:
-        current = sessions
-        while True:
-            print(f"\n共 {len(current)} 条会话（输入序号回车直接 cd+恢复 | 输入 p<序号> 预览 | 输入 /关键词 过滤 | q 退出）:")
-            print("-" * 96)
-            for i, s in enumerate(current[:40]):
-                dt = str(s.get("updatedAt", ""))[:16].replace("T", " ")
-                st = "●" if s.get("status") == "idle" else " "
-                cwd_s = shorten_path(s.get("cwd", ""))
-                if len(cwd_s) > 28:
-                    cwd_s = "..." + cwd_s[-25:]
-                title_s = display_title(s)[:56]
-                print(f"[{i:>2}] {st} {dt} | {cwd_s:<28} | {title_s}")
-            if len(current) > 40:
-                print(f"... 还有 {len(current) - 40} 条，请输入 /关键词 缩小范围")
-            print("-" * 96)
-            ans = input("选择 [序号 / p序号 / /关键词 / q]: ").strip()
-            if not ans or ans.lower() == "q":
-                return
-            if ans.startswith("/"):
-                kw = ans[1:].strip()
-                current = filter_sessions(sessions, keyword=kw)
+        # 重建目录分组列表
+        groups = {}
+        for s in self.all_sessions:
+            c = s.get("cwd") or "(未记录目录)"
+            groups.setdefault(c, []).append(s)
+        rows = []
+        for cwd, items in groups.items():
+            if self.filter_text and self.filter_text.lower() not in cwd.lower():
                 continue
-            if ans.lower().startswith("p") and ans[1:].strip().isdigit():
-                idx = int(ans[1:].strip())
-                if 0 <= idx < len(current):
-                    print_preview(current[idx])
-                continue
-            if ans.isdigit():
-                idx = int(ans)
-                if 0 <= idx < len(current):
-                    selected = current[idx]
-                    break
-            print("无效输入，请重新输入。")
+            rows.append({
+                "cwd": cwd,
+                "count": len(items),
+                "idle": sum(1 for x in items if x.get("status") == "idle"),
+                "latest": str(items[0].get("updatedAt", ""))[:16].replace("T", " "),
+                "sample": display_title(items[0]),
+            })
+        rows.sort(key=lambda r: r["latest"], reverse=True)
+        self.dir_rows = rows
+        self._clamp_selection()
 
-    if selected:
-        resume_session(selected, print_only=print_only)
+    def _current_items_len(self):
+        return len(self.dir_rows) if self.view == "dirs" else len(self.filtered)
+
+    def _clamp_selection(self):
+        n = self._current_items_len()
+        if n <= 0:
+            self.selected_idx = 0
+            self.scroll_offset = 0
+        else:
+            self.selected_idx = max(0, min(self.selected_idx, n - 1))
+
+    def get_selected_session(self):
+        if self.view in ("sessions", "describe") and 0 <= self.selected_idx < len(self.filtered):
+            return self.filtered[self.selected_idx]
+        return None
+
+    def get_digest(self, session):
+        sid = session["id"]
+        if sid not in self.digest_cache:
+            self.digest_cache[sid] = extract_session_digest(session.get("messagesPath", ""))
+        return self.digest_cache[sid]
+
+    def set_status(self, msg, kind="info"):
+        self.status_msg = msg
+        self.status_kind = kind
+
+    # ---------- 渲染引擎（单帧整屏输出，零闪烁） ----------
+
+    def render_frame(self, width, height):
+        lines = []
+
+        # 1. k9s 经典顶部信息头（4 行）
+        scope_parts = []
+        if self.cwd_drill:
+            scope_parts.append(shorten_path(self.cwd_drill))
+        elif self.here:
+            scope_parts.append(f"here:{shorten_path(os.getcwd())}")
+        else:
+            scope_parts.append("all")
+        if self.idle_only:
+            scope_parts.append("idle")
+        if self.fav_only:
+            scope_parts.append("fav")
+        scope_str = "+".join(scope_parts)
+
+        idle_cnt = sum(1 for s in self.all_sessions if s.get("status") == "idle")
+        sum_cnt = sum(1 for s in self.all_sessions if s.get("summary"))
+        noise_str = "shown" if self.include_all else "hidden"
+        flt_str = (f"deep:{self.deep_query}" if self.deep_query else (self.filter_text or "none"))
+
+        left_rows = [
+            f"{FG_ORANGE}Context:{RESET}  {FG_WHITE}{BOLD}Cline CLI{RESET} {FG_GRAY}(single-cline){RESET}",
+            f"{FG_ORANGE}Scope:{RESET}    {FG_CYAN}{truncate_display(scope_str, 28)}{RESET}",
+            f"{FG_ORANGE}Sessions:{RESET} {FG_WHITE}{len(self.all_sessions)}{RESET} total · {FG_GREEN}{idle_cnt} idle{RESET} · {FG_YELLOW}{sum_cnt} sum{RESET}",
+            f"{FG_ORANGE}Filter:{RESET}   {FG_YELLOW}{truncate_display(flt_str, 18)}{RESET} {FG_GRAY}| Noise:{noise_str}{RESET}",
+        ]
+        mid_rows = [
+            f"{FG_CYAN}<enter>{RESET} {FG_GRAY}Resume (cd+cline){RESET}",
+            f"{FG_CYAN}<d>{RESET}     {FG_GRAY}Describe / Chat{RESET}",
+            f"{FG_CYAN}<c>{RESET}     {FG_GRAY}Copy Resume Cmd{RESET}",
+            f"{FG_CYAN}<v>{RESET}     {FG_GRAY}Toggle Preview{RESET}",
+        ]
+        right_rows = [
+            f"{FG_CYAN}<s>{RESET} {FG_GRAY}LLM Summarize{RESET}   {FG_CYAN}</>{RESET} {FG_GRAY}Filter{RESET}",
+            f"{FG_CYAN}<r>{RESET} {FG_GRAY}Rename / Tag{RESET}    {FG_CYAN}<:>{RESET} {FG_GRAY}Command{RESET}",
+            f"{FG_CYAN}<p>{RESET} {FG_GRAY}Dirs View{RESET}       {FG_CYAN}<f>{RESET} {FG_GRAY}Favorite{RESET}",
+            f"{FG_CYAN}<w>{RESET} {FG_GRAY}This Dir (.){RESET}    {FG_CYAN}<?>{RESET} {FG_GRAY}Help {FG_CYAN}<q>{RESET}{FG_GRAY}Quit{RESET}",
+        ]
+        logo_rows = [
+            f"{FG_CYAN}{BOLD} ▄▀▀ ▄▀▀ █▀{RESET}",
+            f"{FG_CYAN}{BOLD} █   ▀▄  █▀{RESET}",
+            f"{FG_YELLOW}{BOLD}  ▀▀ ▀▀  ▀ {RESET}",
+            f"{FG_GRAY} k9s-style {RESET}",
+        ]
+
+        c1 = min(40, max(34, width // 3))
+        c2 = 26 if width >= 98 else 0
+        c4 = 12 if width >= 114 else 0
+        c3 = max(0, width - c1 - c2 - c4)
+
+        for i in range(4):
+            row = fit_ansi(left_rows[i], c1)
+            if c2:
+                row += fit_ansi(mid_rows[i], c2)
+            if c3 >= 22:
+                row += fit_ansi(right_rows[i], c3)
+            if c4:
+                row += fit_ansi(logo_rows[i], c4)
+            lines.append(clip_ansi(row, width))
+
+        # 2. 命令栏 / 过滤栏 / 重命名输入框（1 行，按需显示）
+        if self.input_mode is not None:
+            if self.input_mode == "filter":
+                prompt_tag = f"{FG_CYAN}{BOLD} / {RESET}"
+                hint = f"{FG_GRAY} (回车确认 · Esc 清除){RESET}"
+            elif self.input_mode == "command":
+                prompt_tag = f"{FG_ORANGE}{BOLD} : {RESET}"
+                hint = f"{FG_GRAY} (dirs | here | idle | fav | all | deep <词> | summarize | q){RESET}"
+            elif self.input_mode == "rename_summary":
+                prompt_tag = f"{FG_YELLOW}{BOLD} 摘要> {RESET}"
+                hint = f"{FG_GRAY} (回车进入标签 · Esc 取消){RESET}"
+            else:
+                prompt_tag = f"{FG_YELLOW}{BOLD} 标签> {RESET}"
+                hint = f"{FG_GRAY} (逗号分隔，回车保存 · Esc 取消){RESET}"
+            box_inner = f"{prompt_tag}{FG_WHITE}{self.input_buf}█{RESET}{hint}"
+            lines.append(f"{FG_ORANGE}▶{RESET} " + pad_display(box_inner, width - 2))
+
+        # 剩余高度分配给主面板 + 底部预览 + 1 行状态面包屑
+        remaining = max(6, height - len(lines) - 1)
+
+        if self.view == "help":
+            lines.extend(self._render_help_panel(width, remaining))
+        elif self.view == "describe":
+            lines.extend(self._render_describe_panel(width, remaining))
+        elif self.view == "dirs":
+            lines.extend(self._render_dirs_panel(width, remaining))
+        else:
+            preview_h = 0
+            if self.show_preview and remaining >= 14:
+                preview_h = min(9, max(6, remaining // 3))
+            table_h = remaining - preview_h
+            lines.extend(self._render_sessions_panel(width, table_h))
+            if preview_h > 0:
+                lines.extend(self._render_preview_drawer(width, preview_h))
+
+        # 3. 底部 k9s 面包屑状态栏（1 行）
+        lines.append(self._render_bottom_bar(width))
+
+        # 保证总行数精确等于 height
+        lines = lines[:height]
+        while len(lines) < height:
+            lines.append(" " * width)
+
+        return "\x1b[H" + "\r\n".join(line + "\x1b[K" for line in lines)
+
+    def _box_top(self, title, width):
+        inner = max(2, width - 2)
+        t_clean = f" {title} "
+        tw = display_width(t_clean)
+        if tw >= inner:
+            t_clean = truncate_display(t_clean, inner)
+            tw = display_width(t_clean)
+        left_n = (inner - tw) // 2
+        right_n = inner - tw - left_n
+        return f"{FG_BORDER}┌{'─' * left_n}{FG_CYAN}{BOLD}{t_clean}{RESET}{FG_BORDER}{'─' * right_n}┐{RESET}"
+
+    def _box_bottom(self, width):
+        return f"{FG_BORDER}└{'─' * max(2, width - 2)}┘{RESET}"
+
+    def _box_row(self, content, width, selected=False):
+        inner = max(2, width - 2)
+        if selected:
+            plain = _ANSI_RE.sub("", content)
+            padded = pad_display(truncate_display(plain, inner), inner)
+            return f"{FG_BORDER}│{RESET}{BG_SEL}{BOLD}{padded}{RESET}{FG_BORDER}│{RESET}"
+        return f"{FG_BORDER}│{RESET}{fit_ansi(content, inner)}{FG_BORDER}│{RESET}"
+
+    def _render_sessions_panel(self, width, height):
+        scope_label = shorten_path(self.cwd_drill) if self.cwd_drill else ("here" if self.here else "all")
+        title = f"Sessions({scope_label})[{len(self.filtered)}]"
+        out = [self._box_top(title, width)]
+        inner = max(20, width - 2)
+
+        # 动态列宽分配
+        w_fav = 2
+        w_st = 7
+        w_dt = 12
+        w_mod = 12 if inner >= 92 else 0
+        w_cwd = min(30, max(16, inner // 4))
+        gaps = 4 + (1 if w_mod else 0)
+        w_sum = max(14, inner - w_fav - w_st - w_dt - w_mod - w_cwd - gaps)
+
+        hdr = (
+            f"{FG_GRAY}{BOLD}"
+            + pad_display("★", w_fav) + " "
+            + pad_display("STATUS", w_st) + " "
+            + pad_display("UPDATED", w_dt) + " "
+            + pad_display("DIRECTORY (CWD)", w_cwd) + " "
+            + (pad_display("MODEL", w_mod) + " " if w_mod else "")
+            + pad_display("SUMMARY / TAGS", w_sum)
+            + RESET
+        )
+        out.append(self._box_row(hdr, width))
+
+        body_rows = max(1, height - 3)
+        if self.selected_idx < self.scroll_offset:
+            self.scroll_offset = self.selected_idx
+        elif self.selected_idx >= self.scroll_offset + body_rows:
+            self.scroll_offset = self.selected_idx - body_rows + 1
+
+        if not self.filtered:
+            out.append(self._box_row(f" {FG_GRAY}未找到匹配的会话（按 a 切换测试会话，按 / 修改过滤，或运行 s 生成摘要）{RESET}", width))
+            for _ in range(body_rows - 1):
+                out.append(self._box_row("", width))
+        else:
+            visible = self.filtered[self.scroll_offset:self.scroll_offset + body_rows]
+            for offset, s in enumerate(visible):
+                real_idx = self.scroll_offset + offset
+                is_sel = (real_idx == self.selected_idx)
+
+                fav_s = f"{FG_YELLOW}★{RESET}" if s.get("favorite") else " "
+                st_raw = s.get("status") or "done"
+                if st_raw == "idle":
+                    st_s = f"{FG_GREEN}● idle{RESET}"
+                else:
+                    st_s = f"{FG_GRAY}{truncate_display(st_raw, w_st)}{RESET}"
+                dt_s = f"{FG_GRAY}{str(s.get('updatedAt', ''))[5:16].replace('T', ' ')}{RESET}"
+                cwd_s = f"{FG_BLUE}{truncate_display(shorten_path(s.get('cwd', '')), w_cwd)}{RESET}"
+                mod_s = f"{FG_MAGENTA}{truncate_display(s.get('model') or '-', w_mod)}{RESET}" if w_mod else ""
+
+                if s.get("summary"):
+                    tags = (" #" + " #".join(s["tags"][:2])) if s.get("tags") else ""
+                    sum_plain = truncate_display(s["summary"] + tags, w_sum)
+                    sum_s = f"{FG_WHITE}{sum_plain}{RESET}"
+                else:
+                    raw_t = truncate_display("[待总结] " + (s.get("rawTitle") or ""), w_sum)
+                    sum_s = f"{FG_GRAY}{raw_t}{RESET}"
+
+                row = (
+                    pad_display(fav_s, w_fav) + " "
+                    + pad_display(st_s, w_st) + " "
+                    + pad_display(dt_s, w_dt) + " "
+                    + pad_display(cwd_s, w_cwd) + " "
+                    + (pad_display(mod_s, w_mod) + " " if w_mod else "")
+                    + pad_display(sum_s, w_sum)
+                )
+                out.append(self._box_row(row, width, selected=is_sel))
+
+            for _ in range(body_rows - len(visible)):
+                out.append(self._box_row("", width))
+
+        out.append(self._box_bottom(width))
+        return out
+
+    def _render_preview_drawer(self, width, height):
+        s = self.get_selected_session()
+        title = f"Preview [{s['id']}]" if s else "Preview"
+        out = [self._box_top(title, width)]
+        inner = max(20, width - 4)
+        body_h = max(1, height - 2)
+
+        if not s:
+            out.append(self._box_row(f" {FG_GRAY}选择上方一条会话查看工作目录、真实摘要与关键对话{RESET}", width))
+            for _ in range(body_h - 1):
+                out.append(self._box_row("", width))
+            out.append(self._box_bottom(width))
+            return out
+
+        digest = self.get_digest(s)
+        summary_txt = s["summary"] if s.get("summary") else build_heuristic_summary(s, digest)
+        sum_tag = f"{FG_GREEN}[{s.get('summarySource') or 'cached'}]{RESET}" if s.get("summary") else f"{FG_YELLOW}[智能预览·按s用LLM总结]{RESET}"
+        files = s.get("touchedFiles") or digest.get("touchedFiles") or []
+        turns = digest.get("userTurns") or []
+        last_u = re.sub(r"\s+", " ", turns[-1]).strip() if turns else ""
+        last_a = re.sub(r"\s+", " ", digest.get("lastAssistant") or "").strip()
+
+        preview_lines = [
+            f" {FG_ORANGE}CWD:{RESET}  {FG_BLUE}{truncate_display(s.get('cwd') or '(未记录)', inner - 7)}{RESET}",
+            f" {FG_ORANGE}摘要:{RESET} {FG_WHITE}{BOLD}{truncate_display(summary_txt, inner - 26)}{RESET} {sum_tag}",
+            f" {FG_ORANGE}文件:{RESET} {FG_CYAN}{truncate_display(', '.join(files[:6]) or '(无工具文件记录)', inner - 7)}{RESET}",
+            f" {FG_ORANGE}命令:{RESET} {FG_GRAY}{truncate_display(build_resume_command(s['id'], s.get('cwd', '')), inner - 7)}{RESET}",
+        ]
+        if last_u:
+            preview_lines.append(f" {FG_CYAN}用户:{RESET} {FG_WHITE}{truncate_display(last_u, inner - 7)}{RESET}")
+        if last_a:
+            preview_lines.append(f" {FG_GREEN}助手:{RESET} {FG_GRAY}{truncate_display(last_a, inner - 7)}{RESET}")
+
+        for i in range(body_h):
+            out.append(self._box_row(preview_lines[i] if i < len(preview_lines) else "", width))
+
+        out.append(self._box_bottom(width))
+        return out
+
+    def _render_dirs_panel(self, width, height):
+        out = [self._box_top(f"Directories[{len(self.dir_rows)}] (回车进入目录 · Esc 返回)", width)]
+        inner = max(20, width - 2)
+        w_cnt = 6
+        w_idle = 6
+        w_dt = 12
+        w_cwd = min(44, max(20, inner // 2))
+        w_sam = max(12, inner - w_cnt - w_idle - w_dt - w_cwd - 4)
+
+        hdr = (
+            f"{FG_GRAY}{BOLD}"
+            + pad_display("COUNT", w_cnt) + " "
+            + pad_display("IDLE", w_idle) + " "
+            + pad_display("LATEST", w_dt) + " "
+            + pad_display("DIRECTORY (CWD)", w_cwd) + " "
+            + pad_display("LATEST SESSION", w_sam)
+            + RESET
+        )
+        out.append(self._box_row(hdr, width))
+
+        body_rows = max(1, height - 3)
+        if self.selected_idx < self.scroll_offset:
+            self.scroll_offset = self.selected_idx
+        elif self.selected_idx >= self.scroll_offset + body_rows:
+            self.scroll_offset = self.selected_idx - body_rows + 1
+
+        visible = self.dir_rows[self.scroll_offset:self.scroll_offset + body_rows]
+        for offset, r in enumerate(visible):
+            is_sel = (self.scroll_offset + offset == self.selected_idx)
+            idle_s = f"{FG_GREEN}{r['idle']}{RESET}" if r["idle"] else f"{FG_GRAY}0{RESET}"
+            row = (
+                pad_display(f"{FG_WHITE}{r['count']}{RESET}", w_cnt) + " "
+                + pad_display(idle_s, w_idle) + " "
+                + pad_display(f"{FG_GRAY}{r['latest'][5:]}{RESET}", w_dt) + " "
+                + pad_display(f"{FG_BLUE}{truncate_display(shorten_path(r['cwd']), w_cwd)}{RESET}", w_cwd) + " "
+                + pad_display(f"{FG_WHITE}{truncate_display(r['sample'], w_sam)}{RESET}", w_sam)
+            )
+            out.append(self._box_row(row, width, selected=is_sel))
+
+        for _ in range(body_rows - len(visible)):
+            out.append(self._box_row("", width))
+
+        out.append(self._box_bottom(width))
+        return out
+
+    def _build_describe_lines(self, s, inner_w):
+        digest = self.get_digest(s)
+        lines = [
+            f"{FG_ORANGE}Session ID :{RESET} {FG_WHITE}{s['id']}{RESET}",
+            f"{FG_ORANGE}工作目录   :{RESET} {FG_BLUE}{s.get('cwd') or '(未记录)'}{RESET}",
+            f"{FG_ORANGE}状态 / 模型:{RESET} {FG_GREEN}{s.get('status')}{RESET} | {FG_MAGENTA}{s.get('model') or '-'}{RESET} | {FG_GRAY}{s.get('updatedAt', '')[:19].replace('T', ' ')}{RESET}",
+            f"{FG_ORANGE}真实摘要   :{RESET} {FG_YELLOW}{s.get('summary') or build_heuristic_summary(s, digest)}{RESET}",
+            f"{FG_ORANGE}原始标题   :{RESET} {FG_GRAY}{s.get('rawTitle') or '-'}{RESET}",
+            f"{FG_ORANGE}标签       :{RESET} {FG_CYAN}{', '.join(s.get('tags') or []) or '(无)'}{RESET}",
+            f"{FG_ORANGE}涉及文件   :{RESET} {FG_CYAN}{', '.join(s.get('touchedFiles') or digest.get('touchedFiles') or []) or '(无)'}{RESET}",
+            f"{FG_ORANGE}恢复命令   :{RESET} {FG_WHITE}{build_resume_command(s['id'], s.get('cwd', ''))}{RESET}",
+            f"{FG_BORDER}{'─' * max(10, inner_w - 2)}{RESET}",
+        ]
+        conv = digest.get("conversation") or []
+        if not conv:
+            lines.append(f"{FG_GRAY}(未读取到对话文本内容){RESET}")
+        else:
+            for role_lbl, txt in conv:
+                color = FG_CYAN if role_lbl.startswith("USER") else FG_GREEN
+                lines.append(f"{color}{BOLD}▸ {role_lbl}{RESET}")
+                for wl in wrap_display(txt, max(20, inner_w - 4)):
+                    lines.append(f"  {FG_WHITE}{wl}{RESET}")
+                lines.append("")
+        return lines
+
+    def _render_describe_panel(self, width, height):
+        s = self.get_selected_session()
+        sid = s["id"] if s else ""
+        out = [self._box_top(f"Describe [{sid}] (j/k/PgDn 滚动 · Enter 直接恢复 · Esc 返回)", width)]
+        body_h = max(1, height - 2)
+        if not self.describe_lines and s:
+            self.describe_lines = self._build_describe_lines(s, width - 4)
+        max_scroll = max(0, len(self.describe_lines) - body_h)
+        self.describe_scroll = max(0, min(self.describe_scroll, max_scroll))
+        chunk = self.describe_lines[self.describe_scroll:self.describe_scroll + body_h]
+        for ln in chunk:
+            out.append(self._box_row(" " + ln, width))
+        for _ in range(body_h - len(chunk)):
+            out.append(self._box_row("", width))
+        out.append(self._box_bottom(width))
+        return out
+
+    def _render_help_panel(self, width, height):
+        out = [self._box_top("Help - k9s 快捷键与命令速查 (Esc / ? 返回)", width)]
+        help_rows = [
+            f" {FG_YELLOW}{BOLD}导航与视图{RESET}",
+            f"   {FG_CYAN}j / k / ↑ / ↓{RESET}   上下移动光标          {FG_CYAN}g / G{RESET}         跳到顶部 / 底部",
+            f"   {FG_CYAN}Ctrl-d / Ctrl-u{RESET} 半页下翻 / 上翻       {FG_CYAN}v{RESET}             切换底部实时预览抽屉",
+            f"   {FG_CYAN}d{RESET}               进入全屏详情/对话视图 {FG_CYAN}p{RESET}             切换「按目录分组」视图",
+            f"   {FG_CYAN}w{RESET}               切换「仅当前目录 (.)」{FG_CYAN}a{RESET}             切换显示/隐藏 /tmp 测试会话",
+            "",
+            f" {FG_YELLOW}{BOLD}会话操作{RESET}",
+            f"   {FG_CYAN}Enter{RESET}           自动 cd 到原目录并执行 cline --id <id> 恢复会话",
+            f"   {FG_CYAN}s{RESET}               调用本机 cline CLI (LLM) 为当前选中会话生成真实摘要与标签",
+            f"   {FG_CYAN}r{RESET}               手动编辑当前会话的自定义摘要与标签（存入 ~/.cline-session-finder）",
+            f"   {FG_CYAN}f{RESET}               收藏/取消收藏当前会话（置顶展示）",
+            f"   {FG_CYAN}c{RESET}               复制 `cd <cwd> && cline --id <id>` 恢复命令到剪贴板",
+            f"   {FG_CYAN}R{RESET}               重新扫描磁盘与 `cline history --json` 刷新列表",
+            "",
+            f" {FG_YELLOW}{BOLD}经典 k9s 命令模式 (按 : 触发) 与过滤 (按 / 触发){RESET}",
+            f"   {FG_ORANGE}:dirs{RESET}           按工作目录分组浏览     {FG_ORANGE}:sessions{RESET}     回到全部会话表",
+            f"   {FG_ORANGE}:here{RESET}           仅看当前目录会话       {FG_ORANGE}:idle{RESET}         仅看活跃 (idle) 会话",
+            f"   {FG_ORANGE}:fav{RESET}            仅看收藏会话           {FG_ORANGE}:all{RESET}          重置所有过滤条件",
+            f"   {FG_ORANGE}:deep <关键词>{RESET}  全文搜索对话正文       {FG_ORANGE}:summarize{RESET}    总结当前会话（:summarize 5 总结前5条）",
+            f"   {FG_ORANGE}:q / :quit{RESET}      退出 csf",
+        ]
+        body_h = max(1, height - 2)
+        for i in range(body_h):
+            out.append(self._box_row(help_rows[i] if i < len(help_rows) else "", width))
+        out.append(self._box_bottom(width))
+        return out
+
+    def _render_bottom_bar(self, width):
+        crumbs = f"{BG_CRUMB}{BOLD} {self.view} {RESET}"
+        if self.cwd_drill:
+            crumbs += f" {FG_GRAY}>{RESET} {BG_CRUMB} {shorten_path(self.cwd_drill)} {RESET}"
+        elif self.here:
+            crumbs += f" {FG_GRAY}>{RESET} {BG_CRUMB} . {RESET}"
+        if self.deep_query:
+            crumbs += f" {FG_GRAY}>{RESET} {FG_ORANGE}deep:{self.deep_query}{RESET}"
+
+        msg_color = FG_GREEN if self.status_kind == "ok" else (FG_ORANGE if self.status_kind == "warn" else FG_GRAY)
+        right_tag = f"{FG_GRAY}csf · 只读保护{RESET}"
+        avail = max(10, width - display_width(crumbs) - display_width(right_tag) - 4)
+        msg_str = f"  {msg_color}{truncate_display(self.status_msg, avail)}{RESET}"
+        gap = max(1, width - display_width(crumbs) - display_width(msg_str) - display_width(right_tag))
+        return f"{BG_BAR}{crumbs}{msg_str}{' ' * gap}{right_tag}{RESET}"
+
+    # ---------- 交互事件处理 ----------
+
+    def execute_command(self, raw_cmd, term=None):
+        cmd_s = raw_cmd.strip()
+        if not cmd_s:
+            return False
+        parts = cmd_s.split(None, 1)
+        head = parts[0].lower()
+        arg = parts[1].strip() if len(parts) > 1 else ""
+
+        if head in ("q", "quit", "exit"):
+            return True
+        if head in ("dirs", "dir", "d"):
+            self.view = "dirs"
+            self.selected_idx = 0
+            self.scroll_offset = 0
+            self.set_status("已切换到目录分组视图，回车进入该目录")
+        elif head in ("sessions", "s", "all"):
+            self.view = "sessions"
+            self.cwd_drill = ""
+            self.here = False
+            self.idle_only = False
+            self.fav_only = False
+            self.deep_query = ""
+            self.filter_text = ""
+            self.apply_filters()
+            self.set_status("已重置过滤并回到全部会话")
+        elif head == "here":
+            self.view = "sessions"
+            self.cwd_drill = ""
+            self.here = True
+            self.apply_filters()
+            self.set_status(f"仅显示当前目录会话: {shorten_path(os.getcwd())}")
+        elif head == "idle":
+            self.view = "sessions"
+            self.idle_only = not self.idle_only
+            self.apply_filters()
+            self.set_status("已过滤: 仅活跃(idle)会话" if self.idle_only else "已取消 idle 过滤")
+        elif head == "fav":
+            self.view = "sessions"
+            self.fav_only = not self.fav_only
+            self.apply_filters()
+            self.set_status("已过滤: 仅收藏会话" if self.fav_only else "已取消收藏过滤")
+        elif head == "deep":
+            self.view = "sessions"
+            self.deep_query = arg
+            self.apply_filters()
+            self.set_status(f"全文搜索 '{arg}' 命中 {len(self.filtered)} 条" if arg else "已清除全文搜索", "ok")
+        elif head in ("summarize", "sum"):
+            if arg.isdigit():
+                n = int(arg)
+                targets = [s for s in self.filtered if not s.get("summary")][:max(1, n)]
+                self._run_summarize_batch(targets, term)
+            else:
+                s = self.get_selected_session()
+                if s:
+                    self._run_summarize_batch([s], term)
+        elif head == "help":
+            self.prev_view = self.view
+            self.view = "help"
+        else:
+            self.set_status(f"未知命令 :{cmd_s}（按 ? 查看支持的命令）", "warn")
+        return False
+
+    def _run_summarize_batch(self, targets, term=None):
+        if not targets:
+            self.set_status("没有需要总结的会话", "warn")
+            return
+        ok = 0
+        for idx, s in enumerate(targets, 1):
+            self.set_status(f"⏳ [{idx}/{len(targets)}] 正在调用 cline CLI 总结 {s['id']} ...", "warn")
+            if term is not None:
+                w, h = term.get_size()
+                sys.stdout.write(self.render_frame(w, h))
+                sys.stdout.flush()
+            summary, _, source = summarize_one_session(s, cache_path=self.cache_path)
+            if source == "cline-llm":
+                ok += 1
+        self.apply_filters()
+        if len(targets) == 1:
+            self.set_status(f"摘要已更新 ({targets[0]['summarySource']}): {targets[0]['summary']}", "ok")
+        else:
+            self.set_status(f"批量总结完成：LLM 精准 {ok}/{len(targets)} 条", "ok")
+
+    def handle_key(self, key, term=None):
+        """处理按键事件，返回 True 表示退出 TUI"""
+        if key == "CTRL_C":
+            return True
+
+        # 1) 输入模式处理（/ 过滤、: 命令、r 重命名）
+        if self.input_mode is not None:
+            if key == "ESC":
+                if self.input_mode == "filter":
+                    self.filter_text = ""
+                    self.deep_query = ""
+                    self.apply_filters()
+                    self.set_status("已清除过滤")
+                self.input_mode = None
+                self.input_buf = ""
+                return False
+            if key == "BACKSPACE":
+                self.input_buf = self.input_buf[:-1]
+                if self.input_mode == "filter":
+                    self.filter_text = self.input_buf
+                    self.apply_filters()
+                return False
+            if key == "ENTER":
+                mode = self.input_mode
+                val = self.input_buf.strip()
+                self.input_mode = None
+                self.input_buf = ""
+                if mode == "filter":
+                    self.filter_text = val
+                    self.apply_filters()
+                    self.set_status(f"过滤 '{val}' -> {self._current_items_len()} 条" if val else "已清除过滤")
+                elif mode == "command":
+                    return self.execute_command(val, term=term)
+                elif mode == "rename_summary":
+                    if val:
+                        self._rename_tmp_summary = val
+                        s = self.get_selected_session()
+                        self.input_mode = "rename_tags"
+                        self.input_buf = ",".join(s.get("tags") or []) if s else ""
+                elif mode == "rename_tags":
+                    s = self.get_selected_session()
+                    if s:
+                        cache = load_summary_cache(self.cache_path)
+                        entry = cache.get(s["id"], {})
+                        entry["summary"] = self._rename_tmp_summary
+                        entry["tags"] = [t.strip() for t in val.split(",") if t.strip()]
+                        entry["source"] = "manual"
+                        entry["cwd"] = s.get("cwd", "")
+                        entry["updated_at"] = datetime.now().isoformat(timespec="seconds")
+                        cache[s["id"]] = entry
+                        save_summary_cache(cache, self.cache_path)
+                        s["summary"] = entry["summary"]
+                        s["tags"] = entry["tags"]
+                        s["summarySource"] = "manual"
+                        self.apply_filters()
+                        self.set_status(f"已保存摘要: {entry['summary']}", "ok")
+                return False
+            if isinstance(key, str) and len(key) == 1 and ord(key) >= 32:
+                self.input_buf += key
+                if self.input_mode == "filter":
+                    self.filter_text = self.input_buf
+                    self.apply_filters()
+            return False
+
+        # 2) Help 视图
+        if self.view == "help":
+            if key in ("ESC", "?", "q"):
+                self.view = self.prev_view
+            return False
+
+        # 3) Describe 全屏详情视图
+        if self.view == "describe":
+            if key in ("ESC", "q", "d"):
+                self.view = "sessions"
+                self.describe_lines = []
+                self.describe_scroll = 0
+            elif key in ("j", "DOWN"):
+                self.describe_scroll += 1
+            elif key in ("k", "UP"):
+                self.describe_scroll = max(0, self.describe_scroll - 1)
+            elif key in ("PGDN", "CTRL_D", " "):
+                self.describe_scroll += 12
+            elif key in ("PGUP", "CTRL_U"):
+                self.describe_scroll = max(0, self.describe_scroll - 12)
+            elif key == "g":
+                self.describe_scroll = 0
+            elif key == "G":
+                self.describe_scroll = max(0, len(self.describe_lines) - 10)
+            elif key == "ENTER":
+                s = self.get_selected_session()
+                if s:
+                    self.chosen_session = s
+                    return True
+            return False
+
+        # 4) 全局快捷键（Sessions / Dirs 视图）
+        if key == "q":
+            return True
+        if key == "ESC":
+            if self.view == "dirs":
+                self.view = "sessions"
+                self._clamp_selection()
+                self.set_status("返回会话列表")
+            elif self.cwd_drill:
+                self.cwd_drill = ""
+                self.apply_filters()
+                self.set_status("已退出目录筛选")
+            elif self.filter_text or self.deep_query or self.here or self.idle_only or self.fav_only:
+                self.filter_text = ""
+                self.deep_query = ""
+                self.here = False
+                self.idle_only = False
+                self.fav_only = False
+                self.apply_filters()
+                self.set_status("已清除所有筛选条件")
+            return False
+        if key == "?":
+            self.prev_view = self.view
+            self.view = "help"
+            return False
+        if key == "/":
+            self.input_mode = "filter"
+            self.input_buf = self.filter_text
+            return False
+        if key == ":":
+            self.input_mode = "command"
+            self.input_buf = ""
+            return False
+
+        # 导航键
+        n = self._current_items_len()
+        if key in ("j", "DOWN") and n:
+            self.selected_idx = min(n - 1, self.selected_idx + 1)
+        elif key in ("k", "UP") and n:
+            self.selected_idx = max(0, self.selected_idx - 1)
+        elif key in ("PGDN", "CTRL_D") and n:
+            self.selected_idx = min(n - 1, self.selected_idx + 10)
+        elif key in ("PGUP", "CTRL_U") and n:
+            self.selected_idx = max(0, self.selected_idx - 10)
+        elif key == "g" and n:
+            self.selected_idx = 0
+        elif key == "G" and n:
+            self.selected_idx = n - 1
+
+        # 视图切换
+        elif key == "p":
+            if self.view == "dirs":
+                self.view = "sessions"
+            else:
+                self.view = "dirs"
+                self.selected_idx = 0
+                self.scroll_offset = 0
+            self.set_status("目录分组视图" if self.view == "dirs" else "会话列表视图")
+        elif key == "v":
+            self.show_preview = not self.show_preview
+            self.set_status("已展开底部预览" if self.show_preview else "已收起底部预览")
+        elif key == "w":
+            self.view = "sessions"
+            self.cwd_drill = ""
+            self.here = not self.here
+            self.apply_filters()
+            self.set_status(f"仅看当前目录: {shorten_path(os.getcwd())}" if self.here else "显示全部目录会话")
+        elif key == "a":
+            self.include_all = not self.include_all
+            self.reload_data()
+            self.set_status("已显示全部（含 /tmp 测试与 Subagent）" if self.include_all else "已隐藏 /tmp 测试与非交互会话")
+        elif key == "R":
+            self.digest_cache.clear()
+            self.reload_data()
+            self.set_status(f"已刷新，共加载 {len(self.all_sessions)} 条会话", "ok")
+
+        # 回车动作
+        elif key == "ENTER":
+            if self.view == "dirs":
+                if 0 <= self.selected_idx < len(self.dir_rows):
+                    self.cwd_drill = self.dir_rows[self.selected_idx]["cwd"]
+                    self.here = False
+                    self.view = "sessions"
+                    self.selected_idx = 0
+                    self.scroll_offset = 0
+                    self.apply_filters()
+                    self.set_status(f"已进入目录: {shorten_path(self.cwd_drill)} ({len(self.filtered)} 条)")
+            else:
+                s = self.get_selected_session()
+                if s:
+                    self.chosen_session = s
+                    return True
+
+        # 会话专属动作
+        elif key == "d" and self.view == "sessions":
+            s = self.get_selected_session()
+            if s:
+                self.describe_lines = []
+                self.describe_scroll = 0
+                self.view = "describe"
+        elif key == "c" and self.view == "sessions":
+            s = self.get_selected_session()
+            if s:
+                cmd = build_resume_command(s["id"], s.get("cwd", ""))
+                copy_to_clipboard(cmd)
+                self.set_status(f"已复制恢复命令: {cmd}", "ok")
+        elif key == "f" and self.view == "sessions":
+            s = self.get_selected_session()
+            if s:
+                next_fav = not s.get("favorite", False)
+                cache = load_summary_cache(self.cache_path)
+                entry = cache.get(s["id"], {})
+                entry["favorite"] = next_fav
+                entry.setdefault("cwd", s.get("cwd", ""))
+                cache[s["id"]] = entry
+                save_summary_cache(cache, self.cache_path)
+                s["favorite"] = next_fav
+                self.all_sessions.sort(key=lambda x: (1 if x.get("favorite") else 0, str(x.get("updatedAt", ""))), reverse=True)
+                self.apply_filters()
+                self.set_status("★ 已收藏并置顶" if next_fav else "已取消收藏", "ok")
+        elif key == "r" and self.view == "sessions":
+            s = self.get_selected_session()
+            if s:
+                self.input_mode = "rename_summary"
+                self.input_buf = s.get("summary") or ""
+        elif key == "s" and self.view == "sessions":
+            s = self.get_selected_session()
+            if s:
+                self._run_summarize_batch([s], term=term)
+
+        return False
+
+    def run(self):
+        with RawTerminal() as term:
+            last_size = (0, 0)
+            dirty = True
+            while True:
+                w, h = term.get_size()
+                if (w, h) != last_size or term.resized:
+                    term.resized = False
+                    last_size = (w, h)
+                    dirty = True
+                if dirty:
+                    sys.stdout.write(self.render_frame(w, h))
+                    sys.stdout.flush()
+                    dirty = False
+                key = term.read_key(timeout=0.15)
+                if key is not None:
+                    should_exit = self.handle_key(key, term=term)
+                    dirty = True
+                    if should_exit:
+                        break
+        return self.chosen_session
 
 
-def cmd_dirs(args):
+# ==========================================
+# 6. 非交互子命令（保留脚本自动化能力）
+# ==========================================
+
+def cmd_summarize(args):
     sessions = load_sessions(include_all=args.all)
-    groups = {}
+    cache = load_summary_cache()
+    targets = []
     for s in sessions:
-        c = s.get("cwd") or "(未记录目录)"
-        groups.setdefault(c, []).append(s)
+        sid = s["id"]
+        entry = cache.get(sid, {})
+        needs = args.force or not entry.get("summary") or (s.get("mtime", 0) > float(entry.get("mtime", 0)) + 1.0)
+        if args.here and not _is_under_cwd(s.get("cwd", ""), os.getcwd()):
+            continue
+        if needs:
+            targets.append(s)
 
-    sorted_dirs = sorted(groups.items(), key=lambda kv: str(kv[1][0].get("updatedAt", "")), reverse=True)
-    if not sorted_dirs:
-        print("未找到任何会话目录。")
+    if args.limit > 0:
+        targets = targets[:args.limit]
+
+    if not targets:
+        print("所有符合条件的会话都已有最新摘要缓存（如需强制重算请加 --force）。")
         return
 
-    print("\n按工作目录分组（最新活跃优先）:")
-    print("-" * 90)
-    for i, (cwd, items) in enumerate(sorted_dirs):
-        latest = str(items[0].get("updatedAt", ""))[:16].replace("T", " ")
-        sample = display_title(items[0])[:42]
-        print(f"[{i:>2}] ({len(items):>2} 条) {latest} | {shorten_path(cwd):<32} | {sample}")
-    print("-" * 90)
-    ans = input("输入目录序号进入该目录会话列表 (q 退出): ").strip()
-    if ans.isdigit() and 0 <= int(ans) < len(sorted_dirs):
-        chosen_cwd, items = sorted_dirs[int(ans)]
-        print(f"\n已选目录: {chosen_cwd}")
-        interactive_pick(items, use_fzf=not args.no_fzf, print_only=args.print_cmd)
+    print(f"准备使用 cline CLI 为 {len(targets)} 条会话生成真实摘要（临时目录隔离，不污染项目）...")
+    ok_cnt = 0
+    for idx, s in enumerate(targets, 1):
+        sid = s["id"]
+        print(f"[{idx}/{len(targets)}] {sid} ({shorten_path(s.get('cwd', ''))}) ...", end=" ", flush=True)
+        summary, _, source = summarize_one_session(
+            s,
+            model=args.model or "",
+            cline_cmd=args.cline_cmd or "",
+            heuristic_only=args.heuristic_only,
+        )
+        if source == "cline-llm":
+            ok_cnt += 1
+            print(f"OK -> {summary}")
+        else:
+            print(f"降级启发式 -> {summary}")
+
+    print(f"\n完成！LLM 精准总结 {ok_cnt}/{len(targets)} 条，缓存已保存至 {SUMMARY_CACHE_PATH}")
 
 
 def cmd_rename(args):
@@ -845,54 +1855,54 @@ def cmd_preview(args):
     if not target:
         print(f"未找到会话: {args.session_id}")
         sys.exit(1)
-    print_preview(target)
+    digest = extract_session_digest(target.get("messagesPath", ""))
+    print("=" * 72)
+    print(f"Session ID : {target['id']}")
+    print(f"工作目录   : {target.get('cwd') or '(未记录)'}")
+    print(f"真实摘要   : {target.get('summary') or build_heuristic_summary(target, digest)}")
+    print(f"原始标题   : {target.get('rawTitle') or '-'}")
+    print(f"恢复命令   : {build_resume_command(target['id'], target.get('cwd', ''))}")
+    print("=" * 72)
 
 
 # ==========================================
-# 6. CLI 入口
+# 7. CLI 入口
 # ==========================================
 
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="csf",
-        description="Cline Session Finder - 替代原生 cline history：LLM 真实摘要 + 按目录浏览 + 自动 cd 恢复会话",
+        description="Cline Session Finder (k9s 风格 TUI) - 替代原生 cline history：LLM 真实摘要 + 目录钻取 + 自动 cd 恢复",
     )
     sub = parser.add_subparsers(dest="cmd")
 
-    # find / pick
-    p_find = sub.add_parser("find", help="搜索并交互选择会话（默认命令，可省略 find 直接 csf [关键词]）")
-    p_find.add_argument("keyword", nargs="?", default="", help="搜索关键词（匹配摘要/标签/目录/涉及文件/ID）")
+    p_find = sub.add_parser("find", help="启动 k9s 风格 TUI（默认命令，可省略 find 直接 csf [关键词]）")
+    p_find.add_argument("keyword", nargs="?", default="", help="初始过滤关键词")
     p_find.add_argument("--here", "-.", action="store_true", help="仅显示当前目录及子目录下的会话")
     p_find.add_argument("--deep", "-d", action="store_true", help="同时全文搜索对话正文")
-    p_find.add_argument("--list", "-l", action="store_true", help="仅打印列表不进入交互恢复")
+    p_find.add_argument("--list", "-l", action="store_true", help="纯文本列表输出，不进入 TUI")
     p_find.add_argument("--all", "-a", action="store_true", help="包含非交互测试会话与 Subagent")
-    p_find.add_argument("--no-fzf", action="store_true", help="禁用 fzf，使用内置交互菜单")
     p_find.add_argument("--print-cmd", action="store_true", help="选中后仅打印恢复命令，不直接启动 cline")
 
-    # dirs
-    p_dirs = sub.add_parser("dirs", help="按工作目录分组浏览会话，解决记不住打开路径的问题")
+    p_dirs = sub.add_parser("dirs", help="直接进入 k9s 目录分组视图")
     p_dirs.add_argument("--all", "-a", action="store_true", help="包含非交互测试会话与 Subagent")
-    p_dirs.add_argument("--no-fzf", action="store_true", help="禁用 fzf")
     p_dirs.add_argument("--print-cmd", action="store_true", help="选中后仅打印恢复命令")
 
-    # summarize
-    p_sum = sub.add_parser("summarize", help="调用本机 cline CLI 自动为未总结的历史会话生成真实中文摘要与标签")
+    p_sum = sub.add_parser("summarize", help="调用本机 cline CLI 批量为历史会话生成真实中文摘要与标签")
     p_sum.add_argument("--limit", "-n", type=int, default=15, help="本次最多总结条数（默认 15，0 表示全部）")
     p_sum.add_argument("--force", "-f", action="store_true", help="忽略已有缓存，强制重新总结")
     p_sum.add_argument("--here", "-.", action="store_true", help="仅总结当前目录下的会话")
-    p_sum.add_argument("--model", "-m", default="", help="可选：指定用于总结的快速模型（透传给 cline -m）")
+    p_sum.add_argument("--model", "-m", default="", help="可选：指定用于总结的模型（透传给 cline -m）")
     p_sum.add_argument("--cline-cmd", default="", help="可选：自定义非交互 cline 调用前缀（也支持 CSF_CLINE_CMD）")
     p_sum.add_argument("--heuristic-only", action="store_true", help="不调用 LLM，仅用本地启发式快速填充摘要缓存")
     p_sum.add_argument("--all", "-a", action="store_true", help="包含测试会话")
 
-    # rename
     p_ren = sub.add_parser("rename", help="手动给指定会话设置真实摘要与标签")
     p_ren.add_argument("session_id", help="会话 ID")
     p_ren.add_argument("summary", help="自定义摘要")
     p_ren.add_argument("--tags", "-t", default="", help="标签（逗号分隔）")
 
-    # preview
-    p_pre = sub.add_parser("preview", help="预览指定会话详情（亦供 fzf 实时预览调用）")
+    p_pre = sub.add_parser("preview", help="纯文本预览指定会话详情")
     p_pre.add_argument("session_id", help="会话 ID")
 
     return parser
@@ -900,8 +1910,6 @@ def build_parser():
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-
-    # 快捷语法糖：`csf` / `csf .` / `csf 关键词` 自动映射为 `csf find ...`
     known_cmds = {"find", "dirs", "summarize", "rename", "preview", "-h", "--help"}
     if not argv:
         argv = ["find"]
@@ -913,24 +1921,46 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.cmd == "dirs":
-        cmd_dirs(args)
-    elif args.cmd == "summarize":
+    if args.cmd == "summarize":
         cmd_summarize(args)
-    elif args.cmd == "rename":
+        return
+    if args.cmd == "rename":
         cmd_rename(args)
-    elif args.cmd == "preview":
+        return
+    if args.cmd == "preview":
         cmd_preview(args)
-    else:
+        return
+
+    if args.cmd == "dirs":
+        tui = K9sTUI(include_all=args.all, start_view="dirs", print_only=args.print_cmd)
+        chosen = tui.run()
+        if chosen:
+            resume_session(chosen, print_only=args.print_cmd)
+        return
+
+    # find / 默认 TUI
+    if args.list or not sys.stdin.isatty() or not sys.stdout.isatty():
         sessions = load_sessions(include_all=args.all)
         filtered = filter_sessions(sessions, keyword=args.keyword, here=args.here, deep=args.deep)
-        if args.list:
-            for s in filtered:
-                dt = str(s.get("updatedAt", ""))[:16].replace("T", " ")
-                st = "●" if s.get("status") == "idle" else " "
-                print(f"{st} {dt} | {s['id']} | {shorten_path(s.get('cwd', ''))} | {display_title(s)}")
-        else:
-            interactive_pick(filtered, use_fzf=not args.no_fzf, print_only=args.print_cmd)
+        for s in filtered:
+            dt = str(s.get("updatedAt", ""))[:16].replace("T", " ")
+            st = "●" if s.get("status") == "idle" else " "
+            print(f"{st} {dt} | {s['id']} | {shorten_path(s.get('cwd', ''))} | {display_title(s)}")
+        return
+
+    tui = K9sTUI(
+        initial_keyword="" if args.deep else args.keyword,
+        here=args.here,
+        include_all=args.all,
+        start_view="sessions",
+        print_only=args.print_cmd,
+    )
+    if args.deep and args.keyword:
+        tui.deep_query = args.keyword
+        tui.apply_filters()
+    chosen = tui.run()
+    if chosen:
+        resume_session(chosen, print_only=args.print_cmd)
 
 
 if __name__ == "__main__":
