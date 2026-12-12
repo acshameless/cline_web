@@ -1,4 +1,4 @@
-name: Build and Release Cline Hub
+name: Build and Release Cline Session Finder (csf)
 
 on:
   push:
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release 版本号（例如 v1.0.0）'
+        description: 'Release 版本号（例如 v0.0.1）'
         required: true
-        default: 'v1.0.0'
+        default: 'v0.0.1'
 
 permissions:
   contents: write
@@ -21,28 +21,29 @@ jobs:
         include:
           - os: ubuntu-22.04
             platform: linux
-            artifact_name: cline-hub-linux-amd64
-            bin_name: cline-hub-linux-amd64
+            artifact_name: csf-linux-amd64
+            bin_name: csf-linux-amd64
           - os: windows-latest
             platform: windows
-            artifact_name: cline-hub-windows-amd64.exe
-            bin_name: cline-hub-windows-amd64.exe
+            artifact_name: csf-windows-amd64.exe
+            bin_name: csf-windows-amd64.exe
 
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build Linux Binary (GLIBC 2.17+ Compatible with Shared Python)
+      - name: Build Linux Binary (GLIBC 2.17+ Compatible)
         if: matrix.platform == 'linux'
         run: |
-          docker run --rm -v "$PWD":/src cdrx/pyinstaller-linux:python3 "pyinstaller --onefile --name cline-hub-linux-amd64 --clean cline_hub.py && chmod +x dist/cline-hub-linux-amd64"
+          docker run --rm -v "$PWD":/src cdrx/pyinstaller-linux:python3 "pyinstaller --onefile --name csf-linux-amd64 --clean cline-session-finder/csf.py && chmod +x dist/csf-linux-amd64"
 
       - name: Smoke Test Linux Binary
         if: matrix.platform == 'linux'
         run: |
-          ./dist/cline-hub-linux-amd64 --help
-          ./dist/cline-hub-linux-amd64 web --help
+          ./dist/csf-linux-amd64 --help
+          ./dist/csf-linux-amd64 summarize --help
+          ./dist/csf-linux-amd64 find --list
 
       - name: Set up Python (Windows)
         if: matrix.platform == 'windows'
@@ -56,13 +57,14 @@ jobs:
 
       - name: Build Windows Executable
         if: matrix.platform == 'windows'
-        run: pyinstaller --onefile --name cline-hub-windows-amd64 --clean cline_hub.py
+        run: pyinstaller --onefile --name csf-windows-amd64 --clean cline-session-finder/csf.py
 
       - name: Smoke Test Windows Executable
         if: matrix.platform == 'windows'
         run: |
-          .\dist\cline-hub-windows-amd64.exe --help
-          .\dist\cline-hub-windows-amd64.exe web --help
+          .\dist\csf-windows-amd64.exe --help
+          .\dist\csf-windows-amd64.exe summarize --help
+          .\dist\csf-windows-amd64.exe find --list
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
@@ -93,6 +95,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.name }}
-          name: Cline Hub ${{ steps.tag.outputs.name }}
+          name: Cline Session Finder ${{ steps.tag.outputs.name }}
           generate_release_notes: true
           files: release-assets/*
