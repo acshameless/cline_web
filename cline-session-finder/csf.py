@@ -25,6 +25,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 import urllib.parse
 from datetime import datetime
@@ -45,6 +46,10 @@ _configure_stdio()
 
 CSF_DIR = Path.home() / ".cline-session-finder"
 SUMMARY_CACHE_PATH = CSF_DIR / "summaries.json"
+HOOK_LOG_PATH = CSF_DIR / "hook.log"
+HOOK_LOCK_DIR = CSF_DIR / "locks"
+HOOK_MARKER = "# managed-by: cline-session-finder (csf)"
+HOOK_ENV_GUARD = "CSF_IN_HOOK_SUMMARIZE"
 SUMMARIZE_TMP_MARKER = "csf-summarize-tmp"
 
 _USER_INPUT_RE = re.compile(r'^\s*<user_input(?:\s+mode="([^"]*)")?\s*>([\s\S]*?)</user_input>\s*$')
@@ -508,9 +513,12 @@ def summarize_with_cline_cli(session, digest, model="", cline_cmd="", timeout=90
         cmd.append(prompt)
 
     try:
+        sub_env = os.environ.copy()
+        sub_env[HOOK_ENV_GUARD] = "1"
         res = subprocess.run(
             cmd,
             cwd=str(tmp_cwd),
+            env=sub_env,
             capture_output=True,
             text=True,
             shell=is_win,
@@ -532,8 +540,13 @@ def summarize_with_cline_cli(session, digest, model="", cline_cmd="", timeout=90
         return None
 
 
-def summarize_one_session(session, cache_path=SUMMARY_CACHE_PATH, model="", cline_cmd="", heuristic_only=False):
+def summarize_one_session(session, cache_path=SUMMARY_CACHE_PATH, model="", cline_cmd="", heuristic_only=False, preserve_manual=False):
     """总结单条会话并写入本地缓存，返回 (summary, tags, source)"""
+    cache = load_summary_cache(cache_path)
+    prev = cache.get(session["id"], {})
+    if preserve_manual and prev.get("source") == "manual" and prev.get("summary"):
+        return prev["summary"], list(prev.get("tags") or []), "manual"
+
     digest = extract_session_digest(session.get("messagesPath", ""))
     result = None
     if not heuristic_only:
@@ -551,6 +564,8 @@ def summarize_one_session(session, cache_path=SUMMARY_CACHE_PATH, model="", clin
 
     cache = load_summary_cache(cache_path)
     prev = cache.get(session["id"], {})
+    if preserve_manual and prev.get("source") == "manual" and prev.get("summary"):
+        return prev["summary"], list(prev.get("tags") or []), "manual"
     cache[session["id"]] = {
         "mtime": session.get("mtime", 0.0),
         "summary": summary,
@@ -1866,6 +1881,315 @@ def cmd_preview(args):
 
 
 # ==========================================
+# 6.5 Cline TaskComplete Hook 子系统（异步防递归写入摘要缓存）
+# ==========================================
+
+def get_self_cmd():
+    """返回调用当前 csf 自身的命令列表（自动兼容 PyInstaller 单文件二进制与 python 脚本）"""
+    if getattr(sys, "frozen", False):
+        return [os.path.abspath(sys.executable)]
+    return [sys.executable, os.path.abspath(__file__)]
+
+
+def _append_hook_log(msg, log_path=HOOK_LOG_PATH):
+    try:
+        p = Path(log_path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        # 超过 200KB 时仅保留后半段，避免日志无限增长
+        if p.exists() and p.stat().st_size > 200 * 1024:
+            tail = p.read_text(encoding="utf-8", errors="ignore")[-80000:]
+            p.write_text(tail, encoding="utf-8")
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with p.open("a", encoding="utf-8") as f:
+            f.write(f"[{ts}] {msg}\n")
+    except Exception:
+        pass
+
+
+def _extract_hook_payload(raw_text):
+    """宽容解析 Cline TaskComplete Hook 传入的 stdin JSON，返回 (session_id, cwd)"""
+    sid = ""
+    cwd = ""
+    if raw_text and raw_text.strip():
+        try:
+            data = json.loads(raw_text)
+            if isinstance(data, dict):
+                for k in ("sessionId", "session_id", "taskId", "task_id", "id"):
+                    if data.get(k):
+                        sid = str(data[k]).strip()
+                        break
+                if not sid and isinstance(data.get("taskComplete"), dict):
+                    tc = data["taskComplete"]
+                    for k in ("sessionId", "session_id", "taskId", "task_id"):
+                        if tc.get(k):
+                            sid = str(tc[k]).strip()
+                            break
+                if data.get("cwd"):
+                    cwd = str(data["cwd"]).strip()
+                elif data.get("workspaceRoot"):
+                    cwd = str(data["workspaceRoot"]).strip()
+                elif isinstance(data.get("workspaceRoots"), list) and data["workspaceRoots"]:
+                    cwd = str(data["workspaceRoots"][0]).strip()
+        except Exception:
+            pass
+    if not cwd:
+        cwd = os.getcwd()
+    return sid, cwd
+
+
+def _acquire_session_lock(lock_key, lock_dir=HOOK_LOCK_DIR, stale_seconds=180):
+    """按 sessionId/cwd 获取轻量文件锁，防止同一会话并发重复总结"""
+    safe_key = re.sub(r"[^a-zA-Z0-9_.-]", "_", str(lock_key or "latest"))[:80]
+    ldir = Path(lock_dir)
+    ldir.mkdir(parents=True, exist_ok=True)
+    lock_file = ldir / f"{safe_key}.lock"
+    now = time.time()
+    if lock_file.exists():
+        try:
+            age = now - lock_file.stat().st_mtime
+            if age < stale_seconds:
+                return None
+            lock_file.unlink()
+        except Exception:
+            return None
+    try:
+        fd = os.open(str(lock_file), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.write(fd, str(os.getpid()).encode("ascii"))
+        os.close(fd)
+        return lock_file
+    except Exception:
+        return None
+
+
+def _release_session_lock(lock_file):
+    if lock_file:
+        try:
+            Path(lock_file).unlink()
+        except Exception:
+            pass
+
+
+def _default_hook_dir(workspace=False, custom_dir=""):
+    if custom_dir:
+        return Path(custom_dir).expanduser()
+    if workspace:
+        return Path(os.getcwd()) / ".clinerules" / "hooks"
+    return Path.home() / "Documents" / "Cline" / "Hooks"
+
+
+def _hook_file_path(hook_dir, target_os=None):
+    sys_name = target_os or platform.system()
+    filename = "TaskComplete.ps1" if sys_name == "Windows" else "TaskComplete"
+    return Path(hook_dir) / filename
+
+
+def _build_hook_script(self_cmd, model="", heuristic_only=False, target_os=None):
+    sys_name = target_os or platform.system()
+    extra_args = ["hook", "run"]
+    if model:
+        extra_args.extend(["--model", model])
+    if heuristic_only:
+        extra_args.append("--heuristic-only")
+
+    if sys_name == "Windows":
+        exe = self_cmd[0].replace('"', '`"')
+        rest = " ".join(f'"{a}"' for a in (self_cmd[1:] + extra_args))
+        return (
+            f"{HOOK_MARKER}\r\n"
+            "$ErrorActionPreference = 'SilentlyContinue'\r\n"
+            "$inputText = [Console]::In.ReadToEnd()\r\n"
+            f"$psi = New-Object System.Diagnostics.ProcessStartInfo\r\n"
+            f"$psi.FileName = \"{exe}\"\r\n"
+            f"$psi.Arguments = '{rest}'\r\n"
+            "$psi.UseShellExecute = $false\r\n"
+            "$psi.RedirectStandardInput = $true\r\n"
+            "$psi.RedirectStandardOutput = $true\r\n"
+            "$psi.CreateNoWindow = $true\r\n"
+            "$p = [System.Diagnostics.Process]::Start($psi)\r\n"
+            "$p.StandardInput.Write($inputText)\r\n"
+            "$p.StandardInput.Close()\r\n"
+            "$out = $p.StandardOutput.ReadToEnd()\r\n"
+            "$p.WaitForExit(3000) | Out-Null\r\n"
+            "if ($out) { Write-Output $out } else { Write-Output '{\"cancel\": false}' }\r\n"
+        )
+    else:
+        cmd_str = " ".join(shlex.quote(x) for x in (self_cmd + extra_args))
+        return (
+            "#!/usr/bin/env bash\n"
+            f"{HOOK_MARKER}\n"
+            f"exec {cmd_str}\n"
+        )
+
+
+def cmd_hook_install(args):
+    hook_dir = _default_hook_dir(workspace=args.workspace, custom_dir=args.dir or "")
+    hook_path = _hook_file_path(hook_dir)
+    if hook_path.exists() and not args.force:
+        content = hook_path.read_text(encoding="utf-8", errors="ignore")
+        if HOOK_MARKER not in content:
+            print(f"[警告] 目标路径已存在非 csf 管理的 Hook: {hook_path}")
+            print("为避免覆盖你的自定义 Hook，已中止安装（如需覆盖请加 --force）。")
+            sys.exit(1)
+
+    hook_dir.mkdir(parents=True, exist_ok=True)
+    script = _build_hook_script(get_self_cmd(), model=args.model or "", heuristic_only=args.heuristic_only)
+    hook_path.write_text(script, encoding="utf-8")
+    if os.name != "nt":
+        hook_path.chmod(0o755)
+
+    scope = "工作区级 (.clinerules/hooks)" if args.workspace else "全局级"
+    print(f"[OK] 已安装 Cline TaskComplete Hook ({scope}): {hook_path}")
+    print("提示: 任务完成时将自动在后台异步生成并缓存摘要，不阻塞 Cline，且内置三重防递归保护。")
+
+
+def cmd_hook_uninstall(args):
+    hook_dir = _default_hook_dir(workspace=args.workspace, custom_dir=args.dir or "")
+    hook_path = _hook_file_path(hook_dir)
+    if not hook_path.exists():
+        print(f"未发现 Hook 文件: {hook_path}")
+        return
+    content = hook_path.read_text(encoding="utf-8", errors="ignore")
+    if HOOK_MARKER not in content and not args.force:
+        print(f"[安全保护] {hook_path} 不是由 csf 安装的 Hook，拒绝删除（如确认删除请加 --force）。")
+        sys.exit(1)
+    hook_path.unlink()
+    print(f"[OK] 已卸载 TaskComplete Hook: {hook_path}")
+
+
+def cmd_hook_status(args):
+    global_hook = _hook_file_path(_default_hook_dir(workspace=False))
+    ws_hook = _hook_file_path(_default_hook_dir(workspace=True))
+    print("=== Cline TaskComplete Hook 状态 ===")
+    for label, p in (("全局 Hook", global_hook), ("当前目录 Hook", ws_hook)):
+        if p.exists():
+            managed = HOOK_MARKER in p.read_text(encoding="utf-8", errors="ignore")
+            tag = "已安装 (csf 管理)" if managed else "已存在 (第三方自定义)"
+            print(f"  {label}: {tag} -> {p}")
+        else:
+            print(f"  {label}: 未安装 ({p})")
+    if HOOK_LOG_PATH.exists():
+        print(f"\n=== 最近日志 ({HOOK_LOG_PATH}) ===")
+        lines = HOOK_LOG_PATH.read_text(encoding="utf-8", errors="ignore").splitlines()
+        for ln in lines[-10:]:
+            print(" ", ln)
+    else:
+        print("\n暂无 Hook 运行日志。")
+
+
+def cmd_hook_run(args):
+    """Cline TaskComplete Hook 入口：快速读取 stdin，拉起后台 detached worker，30ms 内返回 {"cancel": false}"""
+    raw = ""
+    try:
+        if not sys.stdin.isatty():
+            raw = sys.stdin.read()
+    except Exception:
+        raw = ""
+
+    # 防递归守卫 1：环境变量守卫（csf 自身调用 cline 总结时自动跳过）
+    if os.environ.get(HOOK_ENV_GUARD) == "1":
+        print(json.dumps({"cancel": False}))
+        return
+
+    sid, cwd = _extract_hook_payload(raw)
+
+    # 防递归守卫 2：临时总结目录或噪音目录直接跳过
+    if is_noise_session(True, cwd):
+        _append_hook_log(f"skip noise/tmp cwd={cwd} sid={sid}")
+        print(json.dumps({"cancel": False}))
+        return
+
+    worker_cmd = get_self_cmd() + ["hook", "worker", "--session-id", sid, "--cwd", cwd]
+    if args.model:
+        worker_cmd.extend(["--model", args.model])
+    if args.heuristic_only:
+        worker_cmd.append("--heuristic-only")
+    if args.delay is not None:
+        worker_cmd.extend(["--delay", str(args.delay)])
+
+    try:
+        if args.sync:
+            # 同步模式（仅供单测/调试）
+            subprocess.run(worker_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            popen_kwargs = {
+                "stdin": subprocess.DEVNULL,
+                "stdout": subprocess.DEVNULL,
+                "stderr": subprocess.DEVNULL,
+                "close_fds": True,
+            }
+            if os.name == "nt":
+                detached = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+                new_group = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+                no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+                popen_kwargs["creationflags"] = detached | new_group | no_win
+                popen_kwargs["close_fds"] = False
+            else:
+                popen_kwargs["start_new_session"] = True
+            subprocess.Popen(worker_cmd, **popen_kwargs)
+        _append_hook_log(f"dispatched async worker sid={sid or '(auto)'} cwd={cwd}")
+    except Exception as e:
+        _append_hook_log(f"dispatch failed: {e}")
+
+    print(json.dumps({"cancel": False}))
+
+
+def cmd_hook_worker(args):
+    """后台异步 Worker：等待落盘 -> 加锁防重 -> 总结并原子写入 summaries.json"""
+    if os.environ.get(HOOK_ENV_GUARD) == "1":
+        return
+
+    sid = (args.session_id or "").strip()
+    cwd = (args.cwd or "").strip()
+    if is_noise_session(True, cwd):
+        return
+
+    delay = float(args.delay if args.delay is not None else 1.0)
+    if delay > 0:
+        time.sleep(delay)
+
+    sessions = load_sessions(include_all=False)
+    target = None
+    if sid:
+        target = next((s for s in sessions if s["id"] == sid), None)
+    if not target and cwd:
+        # 若 Hook payload 未携带 sessionId，匹配该 cwd 下最新一条活跃/刚结束的会话
+        target = next((s for s in sessions if _norm_path(s.get("cwd", "")) == _norm_path(cwd)), None)
+    if not target and sessions:
+        target = sessions[0]
+
+    if not target:
+        _append_hook_log(f"worker: no target session found (sid={sid}, cwd={cwd})")
+        return
+
+    lock_file = _acquire_session_lock(target["id"])
+    if not lock_file:
+        _append_hook_log(f"worker: skipped locked session {target['id']}")
+        return
+
+    try:
+        cache = load_summary_cache()
+        prev = cache.get(target["id"], {})
+        if prev.get("source") == "manual" and prev.get("summary"):
+            _append_hook_log(f"worker: preserved manual summary for {target['id']}")
+            return
+        if prev.get("summary") and target.get("mtime", 0) <= float(prev.get("mtime", 0)) + 1.0:
+            _append_hook_log(f"worker: cache already up-to-date for {target['id']}")
+            return
+
+        summary, _, source = summarize_one_session(
+            target,
+            model=args.model or "",
+            heuristic_only=args.heuristic_only,
+            preserve_manual=True,
+        )
+        _append_hook_log(f"worker: summarized {target['id']} ({source}) -> {summary}")
+    except Exception as e:
+        _append_hook_log(f"worker: error summarizing {target['id']}: {e}")
+    finally:
+        _release_session_lock(lock_file)
+
+
+# ==========================================
 # 7. CLI 入口
 # ==========================================
 
@@ -1905,12 +2229,43 @@ def build_parser():
     p_pre = sub.add_parser("preview", help="纯文本预览指定会话详情")
     p_pre.add_argument("session_id", help="会话 ID")
 
+    # hook 子命令（TaskComplete 自动异步摘要）
+    p_hook = sub.add_parser("hook", help="管理 Cline TaskComplete Hook（任务结束自动异步生成摘要缓存）")
+    hook_sub = p_hook.add_subparsers(dest="hook_cmd")
+
+    p_hi = hook_sub.add_parser("install", help="安装 TaskComplete Hook（默认全局 ~/Documents/Cline/Hooks）")
+    p_hi.add_argument("--workspace", "-w", action="store_true", help="安装到当前工作区 .clinerules/hooks/")
+    p_hi.add_argument("--dir", default="", help="自定义 Hook 安装目录")
+    p_hi.add_argument("--model", "-m", default="", help="可选：指定总结模型（透传给 cline -m）")
+    p_hi.add_argument("--heuristic-only", action="store_true", help="仅用本地启发式摘要，不调用 LLM")
+    p_hi.add_argument("--force", "-f", action="store_true", help="强制覆盖已有 Hook 文件")
+
+    p_hu = hook_sub.add_parser("uninstall", help="卸载由 csf 安装的 TaskComplete Hook")
+    p_hu.add_argument("--workspace", "-w", action="store_true", help="卸载当前工作区 .clinerules/hooks/ 下的 Hook")
+    p_hu.add_argument("--dir", default="", help="自定义 Hook 目录")
+    p_hu.add_argument("--force", "-f", action="store_true", help="强制删除非 csf 标记的 Hook")
+
+    hook_sub.add_parser("status", help="查看 Hook 安装状态与最近后台运行日志")
+
+    p_hr = hook_sub.add_parser("run", help="供 Cline TaskComplete Hook 调用的入口（从 stdin 读 JSON 并异步派发）")
+    p_hr.add_argument("--model", "-m", default="", help="可选：指定总结模型")
+    p_hr.add_argument("--heuristic-only", action="store_true", help="仅用启发式摘要")
+    p_hr.add_argument("--delay", type=float, default=1.0, help="后台延迟等待落盘秒数（默认 1.0）")
+    p_hr.add_argument("--sync", action="store_true", help="同步执行（仅供调试/测试）")
+
+    p_hw = hook_sub.add_parser("worker", help="后台异步摘要 Worker（由 hook run 自动拉起）")
+    p_hw.add_argument("--session-id", default="", help="会话 ID")
+    p_hw.add_argument("--cwd", default="", help="工作目录")
+    p_hw.add_argument("--model", "-m", default="", help="可选：指定总结模型")
+    p_hw.add_argument("--heuristic-only", action="store_true", help="仅用启发式摘要")
+    p_hw.add_argument("--delay", type=float, default=1.0, help="等待落盘秒数")
+
     return parser
 
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    known_cmds = {"find", "dirs", "summarize", "rename", "preview", "-h", "--help"}
+    known_cmds = {"find", "dirs", "summarize", "rename", "preview", "hook", "-h", "--help"}
     if not argv:
         argv = ["find"]
     elif argv[0] == ".":
@@ -1929,6 +2284,21 @@ def main(argv=None):
         return
     if args.cmd == "preview":
         cmd_preview(args)
+        return
+    if args.cmd == "hook":
+        hcmd = getattr(args, "hook_cmd", None)
+        if hcmd == "install":
+            cmd_hook_install(args)
+        elif hcmd == "uninstall":
+            cmd_hook_uninstall(args)
+        elif hcmd == "status":
+            cmd_hook_status(args)
+        elif hcmd == "run":
+            cmd_hook_run(args)
+        elif hcmd == "worker":
+            cmd_hook_worker(args)
+        else:
+            parser.parse_args(["hook", "--help"])
         return
 
     if args.cmd == "dirs":

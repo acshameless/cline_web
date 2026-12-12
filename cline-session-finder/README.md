@@ -61,3 +61,24 @@ csf dirs                   # 直接进入按目录分组视图
 csf summarize -n 20        # 批量调用 cline CLI 生成真实摘要缓存
 csf find --list            # 纯文本列表输出（供管道/脚本使用）
 ```
+
+## TaskComplete Hook（任务结束自动异步写入摘要）
+
+```bash
+# 全局安装（Linux/macOS -> ~/Documents/Cline/Hooks/TaskComplete；Windows -> TaskComplete.ps1）
+csf hook install
+
+# 或仅安装到当前工作区 (.clinerules/hooks/)
+csf hook install --workspace
+
+# 查看 Hook 安装状态与最近后台摘要日志
+csf hook status
+
+# 安全卸载（仅卸载由 csf 管理的 Hook，不会误删自定义 Hook）
+csf hook uninstall
+```
+
+特性说明：
+- **零阻塞**：Hook 在 30ms 内返回 `{"cancel": false}`，并在独立后台进程完成总结与写入；
+- **三重防递归**：环境变量 `CSF_IN_HOOK_SUMMARIZE=1` + 临时目录守卫 + 会话文件锁，绝不会死循环触发；
+- **尊重手动标题**：通过 `r` / `csf rename` 手动标注的摘要（`source: manual`）不会被自动 Hook 覆盖。
