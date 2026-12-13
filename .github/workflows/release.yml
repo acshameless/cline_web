@@ -44,6 +44,9 @@ jobs:
           ./dist/csf-linux-amd64 --help
           ./dist/csf-linux-amd64 summarize --help
           ./dist/csf-linux-amd64 hook --help
+          ./dist/csf-linux-amd64 config --help
+          ./dist/csf-linux-amd64 sync --help
+          ./dist/csf-linux-amd64 handoff --help
           ./dist/csf-linux-amd64 find --list
 
       - name: Set up Python (Windows)
@@ -66,6 +69,9 @@ jobs:
           .\dist\csf-windows-amd64.exe --help
           .\dist\csf-windows-amd64.exe summarize --help
           .\dist\csf-windows-amd64.exe hook --help
+          .\dist\csf-windows-amd64.exe config --help
+          .\dist\csf-windows-amd64.exe sync --help
+          .\dist\csf-windows-amd64.exe handoff --help
           .\dist\csf-windows-amd64.exe find --list
 
       - name: Upload Artifact
