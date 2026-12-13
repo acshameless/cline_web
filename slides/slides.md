@@ -4,6 +4,7 @@ title: Cline Session Finder (csf)
 info: |
   k9s 风格的跨平台 Cline CLI 会话管理终端工具
 colorSchema: dark
+routerMode: hash
 transition: slide-left
 mdc: true
 ---
@@ -186,35 +187,28 @@ Filter:   none | Noise: hidden      &lt;v&gt;     Toggle Preview      &lt;w&gt; 
 
 # 整体架构图（System Architecture）
 
-```mermaid {scale: 0.82}
-flowchart LR
+```mermaid {scale: 0.46}
+flowchart TB
     subgraph Sources["数据源层 (严格只读 · 零删除保护)"]
         D1["~/.cline & ~/.cline-sr<br/>sessions/*.messages.json"]
-        D2["sessions.db<br/>SQLite (mode=ro)"]
-        D3["cline history --json<br/>运行时元数据"]
+        D2["sessions.db (SQLite ro)"]
+        D3["cline history --json"]
     end
 
     subgraph Engine["csf.py 核心引擎 (Python Stdlib 零依赖)"]
-        A1["单 cline 聚合去重<br/>按 sessionId 合并"]
-        A2["噪音过滤<br/>/tmp · non-interactive · subagent"]
-        A3["对话精华提取<br/>首尾指令 + 涉及文件"]
-        A4["LLM 摘要器<br/>隔离目录无头调用 cline"]
-        A5[("独立缓存<br/>~/.cline-session-finder/<br/>summaries.json")]
+        A1["单 cline 去重聚合 + 噪音过滤"]
+        A2["对话精华提取 + Pre-Push 脱敏"]
+        A3["LLM 摘要器 (隔离临时目录) + 独立缓存"]
+        A4["GitHub 同步 (每主机永久分支 host/*)"]
     end
 
     subgraph UI["交互与执行层 (跨平台原生终端)"]
-        U1["k9s TUI 渲染引擎<br/>CJK 宽度对齐 · 备用屏幕"]
-        U2["操作执行<br/>os.chdir(cwd) + cline --id<br/>OSC-52 剪贴板"]
+        U1["k9s TUI 引擎 (CJK 对齐 · 备用屏幕)"]
+        U2["自动 cd + cline --id / Handoff Pre-flight"]
     end
 
-    D1 --> A1
-    D2 --> A1
-    D3 --> A1
-    A1 --> A2 --> A3
-    A3 --> A4 --> A5
-    A5 --> U1
-    A2 --> U1
-    U1 --> U2
+    D1 & D2 & D3 --> A1 --> A2 --> A3 --> U1 --> U2
+    A2 --> A4 --> U1
 ```
 
 ---
@@ -344,6 +338,7 @@ csf summarize -n 20
 ---
 layout: center
 class: text-center
+title: 总结与展望
 ---
 
 <div class="max-w-2xl mx-auto">

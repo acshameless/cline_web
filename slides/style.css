@@ -49,3 +49,15 @@
   white-space: pre;
   overflow-x: auto;
 }
+
+.mermaid {
+  display: flex;
+  justify-content: center;
+}
+
+.mermaid svg {
+  max-width: 100% !important;
+  max-height: 390px !important;
+  width: auto !important;
+  height: auto !important;
+}
